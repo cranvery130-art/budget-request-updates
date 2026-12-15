@@ -1,0 +1,65 @@
+# 새 버전 내기: Actions 탭 → release → [Run workflow] 버튼을 누르거나 v1.2.3 태그를 올리면,
+# 윈도우에서 설치 파일을 만들고 비밀 금고의 열쇠로 서명해서 릴리스로 공개해요.
+# 서명 열쇠는 저장소 Settings → Secrets and variables → Actions의 BUDGET_SIGN_KEY, BUDGET_SIGN_PASS에만 있어요.
+name: release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: 공개 점검
+        shell: bash
+        env:
+          BLOCK_WORDS: ${{ vars.BLOCK_WORDS }}
+        run: bash scripts/public-check.sh
+      - name: 버전 확인
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "v$V" != "${GITHUB_REF_NAME}" ]; then echo "::error::태그 ${GITHUB_REF_NAME} 와 package.json $V 가 달라요"; exit 1; fi
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "::error::v$V 릴리스가 이미 있어요. package.json의 version을 올린 뒤 다시 눌러 주세요."; exit 1; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - name: 시험
+        run: node test/core.js
+      - name: 프로그램 묶기
+        run: npx electron-builder --win portable --x64 --publish never
+      - name: 설치 파일 만들기 (NSIS)
+        shell: bash
+        run: |
+          MAKENSIS="$(command -v makensis || echo '/c/Program Files (x86)/NSIS/makensis.exe')"
+          cd build && "$MAKENSIS" -V2 -DVERSION="$VERSION" installer.nsi
+      - name: 확인값 만들기
+        shell: bash
+        run: cd dist && sha256sum "BudgetRequest-Setup-$VERSION.exe" > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: 서명하기 (비밀 금고 열쇠)
+        shell: bash
+        env:
+          BUDGET_SIGN_KEY: ${{ secrets.BUDGET_SIGN_KEY }}
+          BUDGET_SIGN_PASS: ${{ secrets.BUDGET_SIGN_PASS }}
+        run: node build/sign-release.js dist/SHA256SUMS.txt
+      - name: 릴리스 공개
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="release/notes.md"; [ -f "$NOTES" ] || { echo "새 버전이에요." > /tmp/notes.md; NOTES=/tmp/notes.md; }
+          gh release create "v$VERSION" "dist/BudgetRequest-Setup-$VERSION.exe" "dist/BudgetRequest-Portable-$VERSION.exe" dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$NOTES" --latest
