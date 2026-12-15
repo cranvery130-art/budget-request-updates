@@ -99,7 +99,9 @@ MCowBQYDK2VwAyEARPhkrOYAfH72i0eAXtmKZLTDYUZuwRJRa9Y5weicXzA=
 -----END PUBLIC KEY-----`;
 // 예비 공개 열쇠: 위 열쇠의 암호를 잊거나 잃었을 때 예비 열쇠로 서명해도 자동 업데이트가 이어지게 해요.
 // 짝이 되는 예비 비밀 열쇠(.pem)와 암호는 금고에 넣지 않고 따로(구글 드라이브 등) 보관해요.
-const UPDATE_SPARE_PUBKEY = TEST_ENV.BUDGET_UPDATE_SPARE_PUBKEY || `__SPARE__`;
+const UPDATE_SPARE_PUBKEY = TEST_ENV.BUDGET_UPDATE_SPARE_PUBKEY || `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEASO+TQeZkAld1CcWN8BZkb4/3uOESux1RVr/XcAEcjsM=
+-----END PUBLIC KEY-----`;
 const UPDATE_KEYS = [UPDATE_PUBKEY, UPDATE_SPARE_PUBKEY].map((k) => String(k || '').trim()).filter((k) => k.startsWith('-----BEGIN PUBLIC KEY-----'));
 const UPDATE_HOSTS = ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com'];
 const SETUP_RE = /^BudgetRequest-Setup-\d+\.\d+\.\d+\.exe$/;
