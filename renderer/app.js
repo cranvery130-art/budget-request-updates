@@ -297,7 +297,7 @@
       <td class="num"><input class="amt" data-k="target" value="${won(r.amount)}" inputmode="numeric">
         <span class="adj" data-out="adj">${esc(r.adjNote || '')}</span>
         ${r.ref ? `<span class="hint">올해 ${won(r.ref.budget)} · 집행 ${won(r.ref.committed)}</span>` : ''}</td>
-      <td>${inp('owner', S.bon.meta.owner)}</td>
+      <td>${inp('owner', S.bon.meta.owner || '예: 홍길동')}</td>
       <td class="rowact"><button class="btn sm" data-act="addBelow" title="아래에 같은 사업으로 줄 추가">＋</button><button class="btn sm" data-act="del" title="이 줄 삭제">－</button></td>
     </tr>`;
   }
@@ -318,7 +318,7 @@
     ${D.rows.length || D.source ? `
     <div class="meta">
       <label class="w2">제목<input data-m="title" value="${esc(m.title)}"></label>
-      <label>사업담당자<input data-m="owner" value="${esc(m.owner)}" placeholder="이름"></label>
+      <label>사업담당자<input data-m="owner" value="${esc(m.owner)}" placeholder="예: 홍길동"></label>
       <label>제출 기한<input data-m="deadline" value="${esc(m.deadline)}" placeholder="예: 2026.12.21.(월)"></label>
       <label class="w4">안내 줄(서식 위쪽 ** 줄)<input data-m="extra" value="${esc(m.extra)}"></label>
     </div>
