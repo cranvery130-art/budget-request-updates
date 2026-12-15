@@ -25,9 +25,12 @@ const data = fs.readFileSync(sums);
 if (!/^[0-9a-f]{64}\s+\*?BudgetRequest-Setup-[\d.]+\.exe\s*$/i.test(data.toString('utf8').trim())) { console.error('SHA256SUMS.txt 모양이 달라요.'); process.exit(1); }
 const sig = crypto.sign(null, data, key);
 const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-const m = src.match(/UPDATE_PUBKEY = [^`]*`([^`]*)`/);
-const pub = m && m[1].trim();
-if (!pub) { console.error('main.js에 공개 열쇠(UPDATE_PUBKEY)가 없어요.'); process.exit(1); }
-if (!crypto.verify(null, data, pub, sig)) { console.error('비밀 금고의 열쇠가 프로그램의 공개 열쇠와 짝이 아니에요.'); process.exit(1); }
+// 프로그램이 믿는 공개 열쇠(기본·예비) 중 하나와 짝이어야 해요.
+const pubs = [/UPDATE_PUBKEY = [^`]*`([^`]*)`/, /UPDATE_SPARE_PUBKEY = [^`]*`([^`]*)`/]
+  .map((re) => ((src.match(re) || [])[1] || '').trim()).filter((k) => k.startsWith('-----BEGIN PUBLIC KEY-----'));
+if (!pubs.length) { console.error('main.js에 공개 열쇠(UPDATE_PUBKEY)가 없어요.'); process.exit(1); }
+const which = pubs.findIndex((pub) => crypto.verify(null, data, pub, sig));
+if (which < 0) { console.error('비밀 금고의 열쇠가 프로그램의 공개 열쇠(기본·예비)와 짝이 아니에요.'); process.exit(1); }
+if (which > 0) console.log('예비 열쇠로 서명했어요. 다음 버전에서 새 예비 열쇠를 넣어 두세요.');
 fs.writeFileSync(sums + '.sig', sig.toString('base64') + '\n');
 console.log('서명했고, 프로그램의 공개 열쇠로 확인했어요.');
