@@ -44,7 +44,14 @@ jobs:
       - name: 설치 파일 만들기 (NSIS)
         shell: bash
         run: |
-          MAKENSIS="$(command -v makensis || echo '/c/Program Files (x86)/NSIS/makensis.exe')"
+          # 윈도우 러너에는 NSIS가 없을 수 있어서, 앞 단계(electron-builder)가 받아 둔 NSIS를 먼저 써요
+          MAKENSIS="$(command -v makensis || true)"
+          for d in "$LOCALAPPDATA/electron-builder/Cache/nsis" "$HOME/AppData/Local/electron-builder/Cache/nsis" "/c/Program Files (x86)/NSIS"; do
+            [ -n "$MAKENSIS" ] && break
+            f="$(find "$d" -maxdepth 2 -iname makensis.exe 2>/dev/null | head -1)"; [ -n "$f" ] && MAKENSIS="$f"
+          done
+          [ -n "$MAKENSIS" ] || { echo "::error::makensis를 찾지 못했어요"; exit 1; }
+          echo "makensis: $MAKENSIS"
           cd build && "$MAKENSIS" -V2 -DVERSION="$VERSION" installer.nsi
       - name: 확인값 만들기
         shell: bash
