@@ -97,6 +97,12 @@ const UPDATE_PAGE = `https://github.com/${UPDATE_REPO}/releases/latest`;
 const UPDATE_PUBKEY = TEST_ENV.BUDGET_UPDATE_PUBKEY || `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEARPhkrOYAfH72i0eAXtmKZLTDYUZuwRJRa9Y5weicXzA=
 -----END PUBLIC KEY-----`;
+// 예비 공개 열쇠: 위 열쇠의 암호를 잊거나 잃었을 때 예비 열쇠로 서명해도 자동 업데이트가 이어지게 해요.
+// 짝이 되는 예비 비밀 열쇠(.pem)와 암호는 금고에 넣지 않고 따로(구글 드라이브 등) 보관해요.
+const UPDATE_SPARE_PUBKEY = TEST_ENV.BUDGET_UPDATE_SPARE_PUBKEY || `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEASO+TQeZkAld1CcWN8BZkb4/3uOESux1RVr/XcAEcjsM=
+-----END PUBLIC KEY-----`;
+const UPDATE_KEYS = [UPDATE_PUBKEY, UPDATE_SPARE_PUBKEY].map((k) => String(k || '').trim()).filter((k) => k.startsWith('-----BEGIN PUBLIC KEY-----'));
 const UPDATE_HOSTS = ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com'];
 const SETUP_RE = /^BudgetRequest-Setup-\d+\.\d+\.\d+\.exe$/;
 let upSession = null, upInfo = null, upFile = null;
@@ -144,12 +150,13 @@ ipcMain.handle('update:check', async () => {
 
 ipcMain.handle('update:download', async (e) => {
   if (!upInfo) throw new Error('먼저 업데이트를 확인해 주세요.');
-  if (!UPDATE_PUBKEY) throw new Error('서명 확인 열쇠가 없어서 자동 업데이트를 할 수 없어요.');
+  if (!UPDATE_KEYS.length) throw new Error('서명 확인 열쇠가 없어서 자동 업데이트를 할 수 없어요.');
   const ses = updaterSession();
   const sumsBuf = Buffer.from(await (await ses.fetch(upInfo.sumsUrl, { headers: UA })).arrayBuffer());
   const sigB64 = (await (await ses.fetch(upInfo.sigUrl, { headers: UA })).text()).trim();
   let okSig = false;
-  try { okSig = require('crypto').verify(null, sumsBuf, UPDATE_PUBKEY, Buffer.from(sigB64, 'base64')); } catch (er) { okSig = false; }
+  const sigBuf = Buffer.from(sigB64, 'base64');
+  okSig = UPDATE_KEYS.some((k) => { try { return require('crypto').verify(null, sumsBuf, k, sigBuf); } catch (er) { return false; } });
   if (!okSig) throw new Error('서명이 맞지 않아요. 공식 배포가 아닐 수 있어 설치하지 않았어요.');
   const line = sumsBuf.toString('utf8').split(/\r?\n/).find((l) => l.trim().endsWith(upInfo.name));
   const want = line ? line.trim().split(/\s+/)[0].toLowerCase() : '';

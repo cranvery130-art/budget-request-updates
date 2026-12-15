@@ -1,5 +1,6 @@
 // 자동 업데이트 시험: 가짜 릴리스 서버로 확인 → 받기 → 서명·해시 검사 → 설치 실행 → 작업 백업을 확인해요.
 // BAD=1: 설치 파일이 바뀐 경우, BADSIG=1: 다른 열쇠로 서명한 경우 → 둘 다 설치하지 않아야 해요.
+// SPARE=1: 예비 열쇠로 서명한 경우 → 설치해야 해요.
 const { _electron: electron } = require('playwright');
 const http = require('http');
 const path = require('path');
@@ -11,13 +12,13 @@ const crypto = require('crypto');
   fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-upd-'));
   const marker = path.join(out, 'installer-ran.txt');
-  const BAD = process.env.BAD === '1', BADSIG = process.env.BADSIG === '1';
+  const BAD = process.env.BAD === '1', BADSIG = process.env.BADSIG === '1', SPARE = process.env.SPARE === '1';
   const setup = Buffer.from(`#!/bin/sh\necho "ran $@" > '${marker}'\n` + '#'.repeat(200000));
   const sum = crypto.createHash('sha256').update(BAD ? Buffer.from('x') : setup).digest('hex');
   const kp = crypto.generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
   const other = crypto.generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
   const sumsTxt = `${sum}  BudgetRequest-Setup-9.9.9.exe\n`;
-  const sig = crypto.sign(null, Buffer.from(sumsTxt), BADSIG ? other.privateKey : kp.privateKey).toString('base64');
+  const sig = crypto.sign(null, Buffer.from(sumsTxt), (BADSIG || SPARE) ? other.privateKey : kp.privateKey).toString('base64');
   let port;
   const srv = http.createServer((req, res) => {
     if (req.url === '/latest') {
@@ -38,7 +39,7 @@ const crypto = require('crypto');
   const before = JSON.stringify({ v: 1, mode: 'chu', chu: { meta: { dept: '시험부' }, rows: [] }, bon: { meta: {}, rows: [] } });
   fs.writeFileSync(path.join(dataDir, 'draft.json'), before);
   const app = await electron.launch({ executablePath: require(path.join(__dirname, '..', 'node_modules', 'electron')), args: [path.join(__dirname, '..'), '--no-sandbox'],
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), BUDGET_UPDATE_URL: `http://127.0.0.1:${port}/latest`, BUDGET_UPDATE_PUBKEY: kp.publicKey, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
+    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), BUDGET_UPDATE_URL: `http://127.0.0.1:${port}/latest`, BUDGET_UPDATE_PUBKEY: kp.publicKey, ...(SPARE ? { BUDGET_UPDATE_SPARE_PUBKEY: other.publicKey } : {}), ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
   const p = await app.firstWindow();
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.waitForSelector('#tabs'); await p.waitForTimeout(300); await p.keyboard.press('Escape');
