@@ -1,0 +1,461 @@
+// © 2026 양쌤스튜디오 (https://yangssaem.com/) · 만든 곳 표시를 지우지 말아 주세요.
+/* 예산 요구서 작성 프로그램 화면 */
+(function () {
+  'use strict';
+  const C = window.Core;
+  const { toNum, won, posInt } = C;
+  const api = window.api || {
+    // 브라우저로 열었을 때(시험용): 작업은 브라우저 안에만 저장
+    loadDraft: async () => localStorage.getItem('budget-draft'),
+    saveDraft: async (t) => { localStorage.setItem('budget-draft', t); return true; },
+    saveXlsx: async ({ name, base64 }) => {
+      const a = document.createElement('a'); a.href = 'data:application/octet-stream;base64,' + base64; a.download = name; a.click(); return name;
+    },
+    showSaved: async () => false, openDraftFolder: async () => false, version: async () => '',
+  };
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const when = (t) => { const d = new Date(t); if (isNaN(d)) return ''; const p2 = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}. ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+  const $ = (sel, el) => (el || document).querySelector(sel);
+  const PEOPLE_UNITS = ['명', '개', '대', '권', '부', '종', '식', '팀', '반', '학급'];
+  const TIMES_UNITS = ['회', '개', '월', '일', '시간', '식', '종', '권', '대', '부', '명', '차시', '박'];
+  let uid = Date.now();
+  const newId = () => 'r' + (uid++).toString(36);
+
+  function schoolYear() { const d = new Date(); return d.getMonth() + 1 >= 3 ? d.getFullYear() : d.getFullYear() - 1; }
+  function blankState() {
+    const y = schoolYear();
+    return {
+      v: 1, mode: 'chu',
+      chu: { meta: { title: `${y}학년도 학교회계  추가경정예산 요구서`, person: '', reason: '', dept: '' }, rows: [], source: null, view: 'nz' },
+      bon: { meta: { title: `${y + 1}학년도 학교회계 본예산 편성 요구서`, owner: '', deadline: '', extra: '** 정책사업-단위사업 은 생략가능' }, rows: [], source: null, withZero: false },
+    };
+  }
+  let S = blankState();
+
+  // ------------------------------------------------------------ 저장
+  let saveTimer = null;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => api.saveDraft(JSON.stringify(S)).then(() => { const el = $('#saved'); if (el) el.textContent = '자동 저장 ' + when(Date.now()).split(' ').pop(); }).catch((e) => toast('작업 저장 실패: ' + e.message, true)), 500);
+  }
+  function toast(msg, err) {
+    const t = $('#toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+    clearTimeout(toast.t); toast.t = setTimeout(() => { t.className = ''; }, err ? 6000 : 3200);
+  }
+
+  // ------------------------------------------------------------ 파일 읽기
+  async function readRows(file) {
+    if (file.size > 30 * 1048576) throw new Error('파일이 너무 커요(30MB까지).');
+    const buf = new Uint8Array(await file.arrayBuffer());
+    if (buf[0] === 0xD0 && buf[1] === 0xCF) return window.XlsRead.readXls(buf).rows;
+    if (buf[0] === 0x50 && buf[1] === 0x4B) {
+      const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf.buffer);
+      const resume = C.readResume(wb);
+      if (resume) return { resume };
+      const ws = wb.worksheets[0]; const rows = [];
+      ws.eachRow({ includeEmpty: true }, (row, r) => {
+        const a = []; row.eachCell({ includeEmpty: true }, (cell, c) => {
+          let v = cell.value; if (v && typeof v === 'object') v = v.result != null ? v.result : (v.richText ? v.richText.map((x) => x.text).join('') : v.text != null ? v.text : '');
+          a[c - 1] = v;
+        });
+        rows[r - 1] = a;
+      });
+      for (let i = 0; i < rows.length; i++) rows[i] = rows[i] || [];
+      return rows;
+    }
+    // 일부 시스템은 표(HTML)를 .xls 이름으로 내려줘요
+    let text = new TextDecoder('utf-8').decode(buf);
+    if (text.includes('�')) { try { text = new TextDecoder('euc-kr').decode(buf); } catch (e) { /* 그대로 */ } }
+    if (/<table/i.test(text)) {
+      const doc = new DOMParser().parseFromString(text, 'text/html');
+      const t = doc.querySelector('table'); const rows = [];
+      t.querySelectorAll('tr').forEach((tr) => rows.push([...tr.children].map((td) => {
+        const s = td.textContent.replace(/ /g, ' '); const n = s.replace(/[,\s]/g, '');
+        return /^-?\d+(\.\d+)?$/.test(n) ? Number(n) : s;
+      })));
+      return rows;
+    }
+    throw new Error('엑셀 파일(.xls, .xlsx)이 아니에요.');
+  }
+
+  async function loadCard(file) {
+    let mode = S.mode; let D = S[mode];
+    let items, got;
+    try { got = await readRows(file); } catch (e) { toast(e.message, true); return; }
+    if (got && got.resume) return resumeFrom(file, got.resume);
+    try { items = C.parseCard(got); } catch (e) {
+      toast(/예산현액/.test(e.message) ? e.message + ' (이 프로그램으로 내보낸 요구서라면 이어서 할 정보가 없는 옛 파일이에요.)' : e.message, true); return;
+    }
+    if (D.rows.length && !confirm(`지금 작성 중인 ${mode === 'chu' ? '추경' : '본예산'} 요구서를 새 카드 내용으로 바꿀까요?\n(지금 내용은 지워져요. 먼저 엑셀로 내보내 두면 안전해요.)`)) return;
+    if (mode === 'chu') {
+      D.rows = items.map((it) => ({
+        id: newId(), include: it.committed !== it.budget, sub: it.sub, item: it.item, cost: it.cost, name: it.name,
+        A: it.committed, B: it.budget, committed: it.committed, plus: '', price: '', people: '', peopleUnit: '명', times: '', timesUnit: '회', basis: '', basisAuto: true, note: '',
+      }));
+      D.view = 'nz';
+    } else {
+      D.rows = items.filter((it) => D.withZero || it.budget || it.committed).map((it) => bonRowFrom(it));
+    }
+    D.source = { name: file.name, at: Date.now(), fileTime: file.lastModified || null, count: items.length };
+    save(); render();
+    toast(`${file.name}에서 ${items.length}개 항목을 읽었어요.`);
+  }
+  function resumeFrom(file, { mode, data }) {
+    const name = mode === 'chu' ? '추가경정예산 요구서' : '본예산 편성 요구서';
+    const cur = S[mode];
+    if (cur.rows.length && !confirm(`'${file.name}'은 이 프로그램으로 내보낸 ${name}예요.\n지금 화면의 ${name} 작업을 이 파일 내용으로 바꿔 이어서 할까요?`)) return;
+    const b = blankState()[mode];
+    S[mode] = { ...b, ...data, meta: { ...b.meta, ...(data.meta || {}) }, rows: data.rows.map((r) => ({ ...r, id: newId() })) };
+    S[mode].source = { ...(data.source || {}), name: (data.source && data.source.name) || '', resumed: file.name, savedAt: data.savedAt || null, at: Date.now(), count: data.rows.length };
+    S.mode = mode; save(); render();
+    toast(`${file.name}에서 ${name} 작업을 이어서 열었어요${data.savedAt ? ` (마지막 저장 ${when(data.savedAt)})` : ''}.`);
+  }
+  function bonRowFrom(it) {
+    return { id: newId(), policy: '', unit: '', sub: it.sub || '', item: it.item || '', cost: it.cost || '', name: it.name || '',
+      target: it.budget || 0, amount: it.budget || 0, price: '', people: '', peopleUnit: '명', times: '', timesUnit: '회', formula: '', formulaAuto: true,
+      owner: '', ref: it.budget != null ? { budget: it.budget, committed: it.committed } : null };
+  }
+
+  // ------------------------------------------------------------ 공통 화면 조각
+  function dropHtml(D, mode) {
+    if (D.source) {
+      const src = D.source;
+      const info = src.resumed
+        ? `이어서 연 파일: <b>${esc(src.resumed)}</b> · <span class="stamp">이 파일 마지막 저장 ${esc(when(src.savedAt) || '알 수 없음')}</span> · ${src.count}줄`
+        : `불러온 카드: <b>${esc(src.name)}</b> · ${src.fileTime ? `<span class="stamp">카드 파일 날짜 ${esc(when(src.fileTime))}</span> · ` : ''}${src.count}개 항목 · 불러온 때 ${esc(typeof src.at === 'number' ? when(src.at) : src.at)}`;
+      const ex = src.lastExport ? ` · <span class="stamp">마지막 내보내기 ${esc(when(src.lastExport.at))} (${esc(src.lastExport.name)})</span>` : '';
+      return `<div class="loaded" data-drop>${info}${ex}
+        <span class="sp"></span><span class="muted">새 카드를 여기에 끌어다 놓아도 돼요</span>
+        <button class="btn sm" data-act="pick">다른 카드 불러오기</button></div>`;
+    }
+    return `<div class="drop" data-drop>
+      <h3>사업관리카드(예산) 엑셀 파일을 여기에 끌어다 놓으세요</h3>
+      <p>K-에듀파인에서 내려받은 .xls 또는 .xlsx 파일이에요. 원본 파일은 읽기만 하고 바꾸지 않아요.</p>
+      <p><b>이어서 하기</b>: 이 프로그램으로 내보낸 요구서 엑셀을 넣으면 하던 작업이 그대로 다시 열려요.</p>
+      <button class="btn primary" data-act="pick">파일 고르기</button>
+      ${mode === 'bon' ? `<br><label class="opt"><input type="checkbox" data-k="withZero" ${D.withZero ? 'checked' : ''}> 올해 예산이 0원인 항목도 넣기</label>` : ''}
+    </div>`;
+  }
+  const unitSel = (list, v, k) => `<select data-k="${k}">${list.map((u) => `<option ${u === v ? 'selected' : ''}>${u}</option>`).join('')}</select>`;
+  const calcHtml = (r, priceRO) => `<div class="calc">
+      <input data-k="price" placeholder="단가" value="${esc(r.price ? won(r.price) : '')}" ${priceRO ? 'readonly title="요구금액·인원·횟수로 자동 계산돼요. 직접 바꿔도 돼요."' : ''} inputmode="numeric"><span>원×</span>
+      <input class="s" data-k="people" placeholder="인원" value="${esc(r.people || '')}" inputmode="numeric">${unitSel(PEOPLE_UNITS, r.peopleUnit, 'peopleUnit')}<span>×</span>
+      <input class="s" data-k="times" placeholder="횟수" value="${esc(r.times || '')}" inputmode="numeric">${unitSel(TIMES_UNITS, r.timesUnit, 'timesUnit')}
+    </div>`;
+
+  // 사업·항목이 바뀌는 곳에 굵은 줄을 긋고, 세부사업마다 바탕색을 번갈아 칠해요
+  let band = 0;
+  function grpClass(r, prev) {
+    const newSub = !prev || prev.sub !== r.sub;
+    const newItem = newSub || prev.item !== r.item;
+    if (!prev) band = 0; else if (newSub) band++;
+    return [newSub && prev ? 'g-sub' : '', !newSub && newItem ? 'g-item' : '', band % 2 ? 'band' : ''].join(' ');
+  }
+
+  // ------------------------------------------------------------ 추경 모드
+  function chuVisible(r, view) {
+    if (view === 'on') return r.include;
+    if (view === 'diff') return Math.round(toNum(r.A)) !== Math.round(toNum(r.B));
+    if (view === 'nz') return r.include || toNum(r.B) || toNum(r.committed) || toNum(r.A);
+    return true;
+  }
+  function chuTotals(D) {
+    let A = 0, B = 0, n = 0;
+    for (const r of D.rows) if (r.include) { A += Math.round(toNum(r.A)); B += Math.round(toNum(r.B)); n++; }
+    return { A, B, n };
+  }
+  function deltaHtml(d) { return d > 0 ? `<span class="up">+${won(d)}</span>` : d < 0 ? `<span class="down">△${won(-d)}</span>` : '0'; }
+
+  function chuRowHtml(r, prev) {
+    const sameSub = prev && prev.sub === r.sub, sameItem = sameSub && prev.item === r.item;
+    const auto = r.basisAuto !== false && toNum(r.price);
+    const d = Math.round(toNum(r.A)) - Math.round(toNum(r.B));
+    return `<tr data-id="${r.id}" class="${r.include ? '' : 'off'} ${grpClass(r, prev)}">
+      <td class="c"><input type="checkbox" data-k="include" ${r.include ? 'checked' : ''} title="체크한 줄만 내보내요"></td>
+      <td class="grp ${sameSub ? 'cont' : ''}">${esc(r.sub)}</td>
+      <td class="grp ${sameItem ? 'cont' : ''}">${esc(r.item)}</td>
+      <td>${esc(r.name)}<span class="hint">${esc(r.cost)}</span></td>
+      <td class="num"><input class="amt" data-k="A" value="${won(r.A)}" ${auto ? 'readonly title="산출기초로 계산돼요"' : ''} inputmode="numeric">
+        <span class="hint">원인행위 ${won(r.committed)} · <button class="btn link" data-act="useCommitted">집행액</button> <button class="btn link" data-act="useBase">기정액</button></span></td>
+      <td class="num">${won(r.B)}</td>
+      <td class="num"><span data-out="delta">${deltaHtml(d)}</span>
+        <label class="plus">증액 <input data-k="plus" value="${esc(r.plus ? won(r.plus) : '')}" placeholder="0" inputmode="numeric"></label></td>
+      <td>${calcHtml(r, false)}
+        <div class="btxt"><input data-k="basis" list="basisList" value="${esc(C.chuBasis(r))}" placeholder="예: 사업취소, 집행잔액 감액"><span class="auto" data-out="auto">${auto ? '자동' : ''}</span></div></td>
+      <td><input class="t" data-k="note" value="${esc(r.note)}"></td>
+    </tr>`;
+  }
+
+  function renderChu() {
+    const D = S.chu; const m = D.meta;
+    const vis = D.rows.filter((r) => chuVisible(r, D.view));
+    const t = chuTotals(D);
+    return `
+    <div class="page-head"><div><h2>추가경정예산 요구서</h2><p>원인행위금액 → 추경요구액(A), 예산현액 → 기정예산액(B)으로 들어가요. 체크한 줄만 내보내요.</p></div>
+      <div class="head-act"><button class="btn" data-act="reset" ${D.rows.length ? '' : 'disabled'}>새로 시작</button><button class="btn" data-act="pick">사업관리카드 불러오기</button><button class="btn primary" data-act="export" ${D.rows.length ? '' : 'disabled'}>엑셀로 내보내기</button></div></div>
+    <details class="how" ${D.rows.length ? '' : 'open'}><summary>사용법</summary><ol>
+      <li>사업관리카드(예산) 엑셀을 끌어다 놓거나 [파일 고르기]로 넣어요. 두 금액이 다른 줄(집행 후 남거나 모자란 줄)이 처음부터 체크돼요.</li>
+      <li><b>감액</b>: 그대로 두면 추경요구액이 원인행위금액(집행한 만큼)이라 남은 금액이 감액돼요. 다른 금액으로 바꾸려면 추경요구액 칸에 바로 적어요.</li>
+      <li><b>증액</b>: [증액] 칸에 늘릴 금액을 적으면 추경요구액 = 기정예산액 + 증액이 되고, 증감 칸에 +로 보여요.</li>
+      <li><b>산출기초</b>: 단가·인원·횟수를 적으면 추경요구액이 저절로 계산되고 "25,000원×2명×3회=150,000원"처럼 써져요. 이유만 쓰려면 아래 글칸에 "사업취소"처럼 적어요.</li>
+      <li>위의 부서·담당자·변경사유를 채우고 [엑셀로 내보내기]를 눌러요. 추경예산요구서 서식 모양 그대로 새 파일이 만들어져요.</li>
+      <li>중간에 멈춰도 돼요. 내보낸 엑셀을 나중에 다시 넣으면 하던 작업이 이어서 열려요. 자세한 건 위쪽 [가이드]를 눌러 봐요.</li>
+    </ol></details>
+    ${dropHtml(D, 'chu')}
+    ${D.rows.length ? `
+    <div class="meta">
+      <label class="w2">제목<input data-m="title" value="${esc(m.title)}"></label>
+      <label>부서명<input data-m="dept" value="${esc(m.dept)}" placeholder="예: 인성안전부"></label>
+      <label>부서 및 담당자<input data-m="person" value="${esc(m.person)}" placeholder="예: 인성안전부 홍길동"></label>
+      <label class="w4">예산변경사유<input data-m="reason" value="${esc(m.reason)}" placeholder="예: 사업 취소 및 변경"></label>
+    </div>
+    <div class="toolbar">
+      <div class="seg" data-seg="view">${[['nz', '0원 빼고 전체'], ['diff', '금액이 바뀐 줄'], ['on', '체크한 줄'], ['all', '전체']].map(([k, l]) => `<button data-v="${k}" class="${D.view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <button class="btn sm" data-act="checkDiff">바뀐 줄 모두 체크</button><button class="btn sm" data-act="uncheckAll">체크 모두 풀기</button>
+      <div class="sum" id="sum"></div>
+    </div>
+    <div class="sheet"><table class="form chu">
+      <colgroup><col style="width:34px"><col style="width:10%"><col style="width:10%"><col style="width:12%"><col style="width:150px"><col style="width:100px"><col style="width:130px"><col><col style="width:9%"></colgroup>
+      <thead><tr><th>✓</th><th>세부사업</th><th>세부항목</th><th>산출내역</th><th>추경요구액<br>(A)</th><th>기정예산액<br>(B)</th><th>증 감<br>(A-B)</th><th>산출기초 (단가×인원×횟수)</th><th>비고</th></tr></thead>
+      <tbody>${vis.map((r, i) => chuRowHtml(r, vis[i - 1])).join('') || `<tr><td colspan="9" class="c muted" style="padding:20px">이 보기에서는 보여 줄 줄이 없어요.</td></tr>`}</tbody>
+    </table></div>
+    <datalist id="basisList"><option value="사업취소"><option value="집행잔액 감액"><option value="사업 변경"><option value="사업 확대"><option value="단가 상승"></datalist>
+    <p class="foot">합계는 체크한 ${t.n}줄 기준이에요. 금액은 원 단위로 써요(서식의 '천원' 표기는 '원'으로 바꿔 내보내요).</p>` : ''}`;
+  }
+  function chuSumHtml() {
+    const t = chuTotals(S.chu);
+    return `<div>내보낼 줄<b>${t.n}</b></div><div>추경요구액(A)<b>${won(t.A)}</b></div><div>기정예산액(B)<b>${won(t.B)}</b></div><div>증감(A-B)<b>${deltaHtml(t.A - t.B)}</b></div>`;
+  }
+
+  // 한 줄의 값이 바뀌면 계산하고, 지금 입력 중인 칸은 건드리지 않고 나머지만 새로 써요
+  function chuApply(r, k, val) {
+    if (k === 'include') { r.include = !!val; return; }
+    if (['price', 'people', 'times'].includes(k)) r[k] = k === 'price' ? toNum(val) || '' : posInt(val) || '';
+    else if (k === 'A') { r.A = Math.round(toNum(val)); r.plus = ''; }
+    else if (k === 'plus') { const p = Math.round(toNum(val)); r.plus = p || ''; r.A = Math.round(toNum(r.B)) + p; r.price = ''; r.basisAuto = true; }
+    else if (k === 'basis') { r.basis = val; r.basisAuto = !String(val).trim() ? true : false; return; }
+    else r[k] = val;
+    if (['price', 'people', 'times', 'peopleUnit', 'timesUnit'].includes(k)) {
+      if (toNum(r.price)) { r.A = C.product(r); r.basisAuto = true; r.plus = ''; }
+    }
+    if (k !== 'include' && Math.round(toNum(r.A)) !== Math.round(toNum(r.B))) r.include = true;
+  }
+  function chuRefresh(tr, r) {
+    const act = document.activeElement;
+    const set = (k, v) => { const el = tr.querySelector(`[data-k="${k}"]`); if (el && el !== act) el.value = v; };
+    set('A', won(r.A)); set('plus', r.plus ? won(r.plus) : ''); set('price', r.price ? won(r.price) : '');
+    set('people', r.people || ''); set('times', r.times || ''); set('basis', C.chuBasis(r));
+    const auto = r.basisAuto !== false && toNum(r.price);
+    const a = tr.querySelector('[data-k="A"]'); a.readOnly = !!auto; a.title = auto ? '산출기초로 계산돼요' : '';
+    tr.querySelector('[data-out="auto"]').textContent = auto ? '자동' : '';
+    tr.querySelector('[data-out="delta"]').innerHTML = deltaHtml(Math.round(toNum(r.A)) - Math.round(toNum(r.B)));
+    tr.querySelector('[data-k="include"]').checked = !!r.include;
+    tr.classList.toggle('off', !r.include);
+    const sum = $('#sum'); if (sum) sum.innerHTML = chuSumHtml();
+  }
+
+  // ------------------------------------------------------------ 본예산 모드
+  function bonApply(r, k, val) {
+    // 마지막에 직접 적은 쪽(요구금액 또는 단가)을 기준으로 나머지를 계산해요
+    if (k === 'target') { r.target = Math.round(toNum(val)); r.lock = 'amount'; }
+    else if (k === 'people' || k === 'times') r[k] = posInt(val) || '';
+    else if (k === 'price') { r.price = toNum(val) || ''; r.lock = r.price ? 'price' : 'amount'; }
+    else if (k === 'formula') { r.formula = val; r.formulaAuto = !String(val).trim(); return; }
+    else { r[k] = val; if (!['peopleUnit', 'timesUnit'].includes(k)) return; }
+    if (r.lock === 'price' && toNum(r.price)) {
+      r.amount = C.product(r); r.target = r.amount; r.formulaAuto = true; r.adjNote = '';
+      return;
+    }
+    // 요구금액 → 인원·횟수로 나눠 단가 구하기
+    if (r.people || r.times) {
+      const s = C.solve(r.target, r.people, r.times);
+      r.price = s.price || ''; r.amount = s.amount; r.formulaAuto = true;
+      r.adjNote = s.adjusted ? `${won(r.target)} → ${won(s.amount)}원 (단가 올림)` : '';
+    } else { r.amount = Math.round(toNum(r.target)); r.price = ''; r.adjNote = ''; }
+  }
+  function bonRefresh(tr, r) {
+    const act = document.activeElement;
+    const set = (k, v) => { const el = tr.querySelector(`[data-k="${k}"]`); if (el && el !== act) el.value = v; };
+    set('target', won(r.amount)); set('price', r.price ? won(r.price) : ''); set('people', r.people || ''); set('times', r.times || '');
+    set('formula', C.bonFormula(r));
+    tr.querySelector('[data-out="auto"]').textContent = r.formulaAuto !== false && toNum(r.price) ? '자동' : '';
+    tr.querySelector('[data-out="adj"]').textContent = r.adjNote || '';
+    const sum = $('#sum'); if (sum) sum.innerHTML = bonSumHtml();
+  }
+  function bonSumHtml() {
+    const rows = S.bon.rows; const tot = rows.reduce((a, r) => a + Math.round(toNum(r.amount)), 0);
+    const ref = rows.reduce((a, r) => a + (r.ref ? toNum(r.ref.budget) : 0), 0);
+    const noFormula = rows.filter((r) => toNum(r.amount) && !C.bonFormula(r)).length;
+    return `<div>줄 수<b>${rows.length}</b></div><div>요구금액 합계<b>${won(tot)}</b></div><div>올해 예산현액 합계<b>${won(ref)}</b></div><div>산출식 빈 줄<b class="${noFormula ? 'down' : ''}">${noFormula}</b></div>`;
+  }
+  function bonRowHtml(r, i, all) {
+    const auto = r.formulaAuto !== false && toNum(r.price);
+    const inp = (k, ph) => `<input class="t" data-k="${k}" value="${esc(r[k])}" placeholder="${ph || ''}">`;
+    return `<tr data-id="${r.id}" class="${grpClass(r, all[i - 1])}">
+      <td>${inp('policy')}</td><td>${inp('unit')}</td><td>${inp('sub')}</td><td>${inp('item')}</td><td>${inp('cost')}</td><td>${inp('name')}</td>
+      <td>${calcHtml(r, false)}<div class="btxt"><input data-k="formula" value="${esc(C.bonFormula(r))}" placeholder="인원·횟수를 넣으면 자동으로 써져요"><span class="auto" data-out="auto">${auto ? '자동' : ''}</span></div></td>
+      <td class="num"><input class="amt" data-k="target" value="${won(r.amount)}" inputmode="numeric">
+        <span class="adj" data-out="adj">${esc(r.adjNote || '')}</span>
+        ${r.ref ? `<span class="hint">올해 ${won(r.ref.budget)} · 집행 ${won(r.ref.committed)}</span>` : ''}</td>
+      <td>${inp('owner', S.bon.meta.owner)}</td>
+      <td class="rowact"><button class="btn sm" data-act="addBelow" title="아래에 같은 사업으로 줄 추가">＋</button><button class="btn sm" data-act="del" title="이 줄 삭제">－</button></td>
+    </tr>`;
+  }
+  function renderBon() {
+    const D = S.bon; const m = D.meta;
+    return `
+    <div class="page-head"><div><h2>본예산 편성 요구서</h2><p>사업관리카드 항목이 본예산 요구서식 순서대로 들어가요. 요구금액의 시작값은 올해 예산현액이에요.</p></div>
+      <div class="head-act"><button class="btn" data-act="reset" ${D.rows.length ? '' : 'disabled'}>새로 시작</button><button class="btn" data-act="pick">사업관리카드 불러오기</button><button class="btn primary" data-act="export" ${D.rows.length ? '' : 'disabled'}>엑셀로 내보내기</button></div></div>
+    <details class="how" ${D.rows.length ? '' : 'open'}><summary>사용법</summary><ol>
+      <li>사업관리카드(예산) 엑셀을 끌어다 놓거나 [파일 고르기]로 넣어요. 올해 예산이 있는 항목이 들어가요.</li>
+      <li>필요 없는 줄은 [－], 더할 줄은 [＋](바로 아래에 같은 사업으로) 또는 맨 아래 [빈 줄 추가]를 눌러요.</li>
+      <li><b>요구금액</b>을 적고 <b>인원·횟수(개수)</b>를 넣으면 단가가 저절로 계산돼요. 딱 나눠떨어지지 않으면 단가를 원 단위로 올리고 요구금액을 산출식 결과로 맞춰요(주황 글씨로 알려 줘요).</li>
+      <li>단가를 직접 적으면 단가×인원×횟수가 요구금액이 돼요.</li>
+      <li>사업담당자·제출 기한을 채우고 [엑셀로 내보내기]를 눌러요.</li>
+      <li>중간에 멈춰도 돼요. 내보낸 엑셀을 나중에 다시 넣으면 하던 작업이 이어서 열려요. 자세한 건 위쪽 [가이드]를 눌러 봐요.</li>
+    </ol></details>
+    ${dropHtml(D, 'bon')}
+    ${D.rows.length || D.source ? `
+    <div class="meta">
+      <label class="w2">제목<input data-m="title" value="${esc(m.title)}"></label>
+      <label>사업담당자<input data-m="owner" value="${esc(m.owner)}" placeholder="이름"></label>
+      <label>제출 기한<input data-m="deadline" value="${esc(m.deadline)}" placeholder="예: 2026.12.21.(월)"></label>
+      <label class="w4">안내 줄(서식 위쪽 ** 줄)<input data-m="extra" value="${esc(m.extra)}"></label>
+    </div>
+    <div class="toolbar"><div class="sum" id="sum">${bonSumHtml()}</div></div>
+    <div class="sheet"><table class="form bon">
+      <colgroup><col style="width:6%"><col style="width:6%"><col style="width:10%"><col style="width:9%"><col style="width:8%"><col style="width:10%"><col><col style="width:140px"><col style="width:6%"><col style="width:64px"></colgroup>
+      <thead><tr><th>정책사업</th><th>단위사업</th><th class="pink">세부사업명</th><th>세부항목명</th><th>원가통계비목명</th><th>산출내역</th><th>산출식 (단가×인원×횟수)</th><th>요구금액</th><th>사업담당자</th><th></th></tr></thead>
+      <tbody>${D.rows.map(bonRowHtml).join('')}</tbody>
+    </table><div class="addbar"><button class="btn sm" data-act="addEnd">＋ 맨 아래에 빈 줄 추가</button></div></div>
+    <p class="foot">정책사업·단위사업은 서식 안내대로 비워 둬도 돼요. 사업담당자 칸을 비우면 위의 사업담당자 이름이 들어가요.</p>` : ''}`;
+  }
+  function bonNote(m) {
+    const lines = [`** 사업담당자: ${m.owner || ''}  (인)`];
+    if (m.deadline) lines.push(`** ${m.deadline} 까지 기일엄수 제출하여 주시기 바랍니다.`);
+    if (m.extra) lines.push(m.extra);
+    return lines.join('\n');
+  }
+
+  // ------------------------------------------------------------ 그리기·이벤트
+  const PRIVACY = `<p class="foot">작업 내용은 이 PC의 사용자 폴더(%APPDATA%\\예산 요구서 작성 프로그램\\작업)에만 자동 저장되고 인터넷으로 보내지 않아요(인터넷은 새 버전 확인에만 써요). 지우려면 [새로 시작]을 눌러요. 내보낸 엑셀에는 담당자 이름이 들어가니 학교 보관 규칙대로 관리해 주세요.</p>`;
+  function render() {
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === S.mode));
+    $('#main').innerHTML = (S.mode === 'chu' ? renderChu() : renderBon()) + PRIVACY;
+    const sum = $('#sum'); if (sum && S.mode === 'chu') sum.innerHTML = chuSumHtml();
+  }
+  const rowOf = (el) => { const tr = el.closest('tr[data-id]'); return tr ? { tr, r: S[S.mode].rows.find((x) => x.id === tr.dataset.id) } : {}; };
+
+  document.addEventListener('click', async (e) => {
+    const tab = e.target.closest('#tabs button');
+    if (tab) { S.mode = tab.dataset.mode; save(); render(); return; }
+    const seg = e.target.closest('[data-seg] button');
+    if (seg) { S.chu.view = seg.dataset.v; save(); render(); return; }
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const act = b.dataset.act; const D = S[S.mode];
+    if (act === 'pick') { $('#filePick').value = ''; $('#filePick').click(); return; }
+    if (act === 'export') return doExport();
+    if (act === 'reset') {
+      if (!confirm('이 요구서 작업 내용을 지우고 새로 시작할까요?\n(불러온 카드 원본과 내보낸 엑셀 파일은 그대로예요.)')) return;
+      const b = blankState(); S[S.mode] = b[S.mode]; save(); render(); toast('작업 내용을 지웠어요.'); return;
+    }
+    if (act === 'checkDiff') { D.rows.forEach((r) => { if (Math.round(toNum(r.A)) !== Math.round(toNum(r.B))) r.include = true; }); save(); render(); return; }
+    if (act === 'uncheckAll') { D.rows.forEach((r) => { r.include = false; }); save(); render(); return; }
+    if (act === 'addEnd') { D.rows.push(bonRowFrom({ budget: null })); D.rows[D.rows.length - 1].ref = null; D.rows[D.rows.length - 1].target = 0; D.rows[D.rows.length - 1].amount = 0; save(); render(); focusRow(D.rows[D.rows.length - 1].id); return; }
+    const { tr, r } = rowOf(b); if (!r) return;
+    if (act === 'useCommitted' || act === 'useBase') {
+      r.A = Math.round(toNum(act === 'useCommitted' ? r.committed : r.B)); r.plus = ''; r.price = ''; r.basisAuto = true;
+      if (r.A !== Math.round(toNum(r.B))) r.include = true;
+      chuRefresh(tr, r); save(); return;
+    }
+    if (act === 'del') {
+      if (!confirm(`'${r.sub} / ${r.name || '(빈 줄)'}' 줄을 지울까요?`)) return;
+      D.rows.splice(D.rows.indexOf(r), 1); save(); render(); return;
+    }
+    if (act === 'addBelow') {
+      const n = bonRowFrom({ sub: r.sub, item: r.item, cost: r.cost, budget: 0 }); n.ref = null; n.policy = r.policy; n.unit = r.unit;
+      D.rows.splice(D.rows.indexOf(r) + 1, 0, n); save(); render(); focusRow(n.id); return;
+    }
+  });
+  function focusRow(id) { const el = document.querySelector(`tr[data-id="${id}"] [data-k="name"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }
+
+  // 글자 칸은 쓰는 즉시, 숫자 칸은 다 쓰고 나갈 때(Enter·Tab) 계산해요
+  const NUMK = new Set(['A', 'plus', 'price', 'people', 'times', 'target']);
+  function onEdit(e) {
+    const el = e.target;
+    if (el.dataset.m) { S[S.mode].meta[el.dataset.m] = el.value; save(); return; }
+    const k = el.dataset.k; if (!k) return;
+    if (k === 'withZero') { S.bon.withZero = el.checked; save(); return; }
+    if (e.type === 'input' && (NUMK.has(k) || el.tagName === 'SELECT')) return;
+    if (e.type === 'change' && !NUMK.has(k) && el.tagName !== 'SELECT' && el.type !== 'checkbox') return;
+    const { tr, r } = rowOf(el); if (!r) return;
+    const v = el.type === 'checkbox' ? el.checked : el.value;
+    if (S.mode === 'chu') { chuApply(r, k, v); if (k === 'basis') chuRefresh(tr, r); if (e.type === 'change') { if (NUMK.has(k)) el.value = k === 'people' || k === 'times' ? (r[k] || '') : (k === 'plus' ? (r.plus ? won(r.plus) : '') : (k === 'price' ? (r.price ? won(r.price) : '') : won(r[k]))); chuRefresh(tr, r); } }
+    else { bonApply(r, k, v); if (e.type === 'change') { if (k === 'target') el.value = won(r.amount); else if (k === 'price') el.value = r.price ? won(r.price) : ''; else if (k === 'people' || k === 'times') el.value = r[k] || ''; bonRefresh(tr, r); } else if (k === 'formula') bonRefresh(tr, r); }
+    save();
+  }
+  document.addEventListener('input', onEdit);
+  document.addEventListener('change', onEdit);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input[data-k]')) e.target.blur(); });
+
+  $('#filePick').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadCard(f); });
+  // 끌어다 놓기: 창 어디에 놓아도 돼요(페이지가 바뀌지 않게 막아요)
+  let dragDepth = 0;
+  const dz = () => document.querySelector('[data-drop]');
+  window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; const z = dz(); if (z) z.classList.add('over'); });
+  window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; const z = dz(); if (z) z.classList.remove('over'); } });
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => {
+    e.preventDefault(); dragDepth = 0; const z = dz(); if (z) z.classList.remove('over');
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (!f) return;
+    if (!/\.(xls|xlsx)$/i.test(f.name)) { toast('엑셀 파일(.xls, .xlsx)만 넣을 수 있어요.', true); return; }
+    loadCard(f);
+  });
+
+  // ------------------------------------------------------------ 내보내기
+  async function doExport() {
+    const mode = S.mode; const D = S[mode];
+    let wb, name;
+    const now = new Date(); const p2 = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}_${p2(now.getHours())}${p2(now.getMinutes())}`;
+    if (mode === 'chu') {
+      if (!D.rows.some((r) => r.include)) { toast('체크한 줄이 없어요. 내보낼 줄을 체크해 주세요.', true); return; }
+      wb = C.buildChu(ExcelJS, { meta: { ...D.meta, sheetName: D.meta.dept || '추경예산요구서' }, rows: D.rows });
+      name = `추경예산요구서_${D.meta.dept || '부서'}_${stamp}.xlsx`;
+    } else {
+      if (!D.rows.length) { toast('줄이 없어요.', true); return; }
+      const rows = D.rows.map((r) => ({ ...r, owner: r.owner || D.meta.owner }));
+      const empty = rows.filter((r) => toNum(r.amount) && !C.bonFormula(r)).length;
+      if (empty && !confirm(`산출식이 비어 있는 줄이 ${empty}개 있어요. 그래도 내보낼까요?`)) return;
+      wb = C.buildBon(ExcelJS, { meta: { title: D.meta.title, note: bonNote(D.meta), sheetName: (D.meta.title.match(/^\d{4}/) || [''])[0] + '본예산요구' }, rows });
+      name = `본예산편성요구서_${D.meta.owner || '담당자'}_${stamp}.xlsx`;
+    }
+    const { source, ...keep } = D;
+    C.addResume(wb, mode, { ...keep, savedAt: now.toISOString(), source: source ? { name: source.name } : null });
+    try {
+      const buf = await wb.xlsx.writeBuffer();
+      let bin = ''; const u = new Uint8Array(buf);
+      for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+      const saved = await api.saveXlsx({ name: name.replace(/[\\/:*?"<>|]/g, '_'), base64: btoa(bin) });
+      if (saved) {
+        if (D.source) D.source.lastExport = { at: now.getTime(), name: String(saved).split(/[\\/]/).pop() };
+        save(); render();
+        toast('저장했어요. 이 파일을 다시 넣으면 이어서 작업할 수 있어요: ' + saved); api.showSaved();
+      }
+    } catch (e) { toast('내보내기 실패: ' + e.message, true); }
+  }
+
+  // ------------------------------------------------------------ 시작
+  (async () => {
+    try {
+      const t = await api.loadDraft();
+      if (t) { const d = JSON.parse(t); if (d && d.v === 1) { const b = blankState(); S = { ...b, ...d, chu: { ...b.chu, ...d.chu, meta: { ...b.chu.meta, ...(d.chu || {}).meta } }, bon: { ...b.bon, ...d.bon, meta: { ...b.bon.meta, ...(d.bon || {}).meta } } }; } }
+    } catch (e) { toast('지난 작업을 읽지 못해 새로 시작해요.', true); }
+    try { const v = await api.version(); if (v) $('#ver').textContent = 'v' + v; } catch (e) { /* 무시 */ }
+    render();
+    $('#guideBtn').addEventListener('click', () => window.Guide.open(S.mode === 'bon' ? 1 : 0));
+    if (window.Guide.shouldShow()) window.Guide.open(0);
+    window.Updater.start();
+  })();
+})();

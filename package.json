@@ -1,0 +1,50 @@
+{
+  "name": "budget-request",
+  "productName": "예산 요구서 작성 프로그램",
+  "version": "1.2.0",
+  "description": "사업관리카드(예산) 엑셀로 학교회계 추가경정예산 요구서와 본예산 편성 요구서를 만드는 프로그램",
+  "main": "main.js",
+  "author": "양쌤스튜디오 (https://yangssaem.com/)",
+  "license": "CC-BY-NC-SA-4.0",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/core.js",
+    "dist:win": "bash build/build-win.sh"
+  },
+  "devDependencies": {
+    "@electron/fuses": "^1.8.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^25.1.8",
+    "exceljs": "^4.4.0",
+    "resedit": "^2.0.3"
+  },
+  "build": {
+    "appId": "kr.school.budgetrequest",
+    "productName": "예산 요구서 작성 프로그램",
+    "executableName": "BudgetRequest",
+    "copyright": "© 2026 양쌤스튜디오 (yangssaem.com)",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "BudgetRequest-Portable-${version}.${ext}"
+    },
+    "afterPack": "build/afterPack.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cranvery130-art/budget-request-updates.git"
+  }
+}
