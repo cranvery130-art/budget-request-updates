@@ -55,7 +55,7 @@ jobs:
           cd build && "$MAKENSIS" -V2 -DVERSION="$VERSION" installer.nsi
       - name: 확인값 만들기
         shell: bash
-        run: cd dist && sha256sum "BudgetRequest-Setup-$VERSION.exe" > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: cd dist && sha256sum "BudgetRequest-Setup-$VERSION.exe" | sed 's/ \*/  /' > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: 서명하기 (비밀 금고 열쇠)
         shell: bash
         env:

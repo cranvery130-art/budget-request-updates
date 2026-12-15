@@ -93,9 +93,9 @@ const UPDATE_REPO = 'cranvery130-art/budget-request-updates';
 const TEST_ENV = app.isPackaged ? {} : process.env;
 const UPDATE_URL = TEST_ENV.BUDGET_UPDATE_URL || `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
 const UPDATE_PAGE = `https://github.com/${UPDATE_REPO}/releases/latest`;
-// 릴리스 서명 확인용 공개 열쇠(정보업무 프로그램과 같은 열쇠). 짝이 되는 비밀 열쇠는 깃허브 비밀 금고에만 있어요.
+// 릴리스 서명 확인용 공개 열쇠(예산 프로그램 전용 열쇠, 2026-12-15 새로 만듦). 짝이 되는 비밀 열쇠는 깃허브 비밀 금고에만 있어요.
 const UPDATE_PUBKEY = TEST_ENV.BUDGET_UPDATE_PUBKEY || `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAYfRHCCYSg4pnT75J/0KltJZsuocQc/dXdFbCh0X7KSE=
+MCowBQYDK2VwAyEARPhkrOYAfH72i0eAXtmKZLTDYUZuwRJRa9Y5weicXzA=
 -----END PUBLIC KEY-----`;
 const UPDATE_HOSTS = ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com'];
 const SETUP_RE = /^BudgetRequest-Setup-\d+\.\d+\.\d+\.exe$/;
