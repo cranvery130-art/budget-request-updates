@@ -28,7 +28,7 @@
       ${r.notes ? `<div class="notes">${esc(r.notes)}</div>` : ''}
       ${r.portable
         ? '<p>바로실행판은 자동으로 바꿀 수 없어요. [내려받는 곳 열기]에서 새 파일을 받아 주세요.</p>'
-        : '<p>받은 설치 파일은 <b>서명과 확인값이 맞을 때만</b> 설치해요. 설치하면 프로그램이 잠깐 닫혔다가 새 버전으로 바뀌고, 하던 작업은 그대로 남아요(설치 직전에 한 번 더 백업해요).</p>'}
+        : '<p>받은 설치 파일은 <b>서명과 확인값이 맞을 때만</b> 설치해요. 설치 창 없이 뒤에서 바꿔 끼우고, 프로그램이 잠깐 닫혔다가 새 버전으로 저절로 다시 켜져요. 하던 작업은 그대로 남아요(설치 직전에 한 번 더 백업해요).</p>'}
       <div class="bar" hidden><div></div></div><p class="muted" id="updMsg"></p>`;
   }
   function buttons(r) {
@@ -53,7 +53,7 @@
     api.onUpdateProgress((p) => { bar.firstElementChild.style.width = p.pct + '%'; msg.textContent = `받는 중 ${p.pct}%`; });
     try {
       await api.downloadUpdate();
-      ready = true; msg.textContent = '받았고, 서명과 확인값이 맞아요. [설치 시작]을 누르면 프로그램이 닫히고 설치 창이 떠요.';
+      ready = true; msg.textContent = '받았고, 서명과 확인값이 맞아요. [설치 시작]을 누르면 프로그램이 잠깐 닫혔다가 새 버전으로 다시 켜져요(10초쯤).';
       buttons(last);
     } catch (e) {
       msg.textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -68,7 +68,7 @@
     else if (b && b.dataset.u === 'page') api.openUpdatePage();
     else if (b && b.dataset.u === 'install') {
       const msg = document.getElementById('updMsg');
-      try { await api.installUpdate(); msg.textContent = '설치 창을 띄웠어요. 프로그램이 곧 닫혀요.'; }
+      try { await api.installUpdate(); msg.textContent = '새 버전으로 바꾸는 중이에요. 프로그램이 닫혔다가 곧 다시 켜져요.'; }
       catch (er) { msg.textContent = String(er.message || er); msg.className = 'down'; }
     }
     if (e.target.closest('#verBtn') || e.target.closest('#updBadge')) { ready = false; check(false); }
