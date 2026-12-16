@@ -6,5 +6,5 @@ VERSION=$(node -p "require('./package.json').version")
 npx electron-builder --win portable --x64
 NSIS=$(ls -d ~/.cache/electron-builder/nsis/nsis-3* | head -1)
 if [ -x "$NSIS/linux/makensis" ]; then MAKENSIS="$NSIS/linux/makensis"; else MAKENSIS=makensis; fi
-(cd build && NSISDIR="$NSIS" "$MAKENSIS" -V2 -DVERSION="$VERSION" installer.nsi)
+(cd build && NSISDIR="$NSIS" "$MAKENSIS" -V2 -INPUTCHARSET UTF8 -DVERSION="$VERSION" installer.nsi)
 (cd dist && sha256sum "BudgetRequest-Setup-$VERSION.exe" "BudgetRequest-Portable-$VERSION.exe" > SHA256SUMS.txt && cat SHA256SUMS.txt)

@@ -1,4 +1,4 @@
-; 예산 요구서 작성 프로그램 설치 파일 (관리자 권한 없이 내 계정에 설치)
+﻿; 예산 요구서 작성 프로그램 설치 파일 (관리자 권한 없이 내 계정에 설치)
 Unicode true
 ManifestDPIAware true
 RequestExecutionLevel user
