@@ -51,14 +51,16 @@ VIAddVersionKey /LANG=${LANG_KOREAN} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_KOREAN} "LegalCopyright" "© 2026 양쌤스튜디오 (yangssaem.com)"
 VIAddVersionKey /LANG=${LANG_KOREAN} "CompanyName" "양쌤스튜디오"
 
-; 프로그램 안에서 "업데이트"로 실행하면(/UPDATE) 처음 안내·폴더 고르기 화면을 건너뛰고 지금 설치된 곳에 덮어써요.
+; 프로그램 안에서 "업데이트"로 실행하면(/UPDATE) 설치 창을 띄우지 않고(조용히) 지금 설치된 곳에 덮어쓴 뒤 프로그램을 다시 켜요.
 Function .onInit
   StrCpy $IsUpdate "0"
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/UPDATE" $R1
-  IfErrors +2
+  IfErrors notupdate
     StrCpy $IsUpdate "1"
+    SetSilent silent
+  notupdate:
 FunctionEnd
 
 Function SkipIfUpdate
@@ -110,6 +112,10 @@ Section "Install"
   WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${REGKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${REGKEY}" "NoRepair" 1
+  ; 업데이트였으면 새 버전을 바로 다시 켜요.
+  StrCmp $IsUpdate "1" 0 norestart
+    Exec '"$INSTDIR\${EXENAME}"'
+  norestart:
 SectionEnd
 
 Section "Uninstall"
