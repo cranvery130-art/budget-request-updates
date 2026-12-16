@@ -462,9 +462,15 @@
   function render() {
     if (sel.size) { const ids = new Set(S.bon.rows.map((r) => r.id)); [...sel].forEach((id) => { if (!ids.has(id)) sel.delete(id); }); }
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === S.mode));
-    $('#main').innerHTML = (S.mode === 'chu' ? renderChu() : renderBon()) + PRIVACY;
+    // 같은 탭을 다시 그릴 때(줄 삭제·추가 등)는 보던 자리(화면·표 스크롤)를 그대로 지켜요
+    const main = $('#main'); const sheet0 = $('.sheet');
+    const keep = lastRenderMode === S.mode ? { main: main.scrollTop, top: sheet0 ? sheet0.scrollTop : 0, left: sheet0 ? sheet0.scrollLeft : 0 } : null;
+    main.innerHTML = (S.mode === 'chu' ? renderChu() : renderBon()) + PRIVACY;
     const sum = $('#sum'); if (sum && S.mode === 'chu') sum.innerHTML = chuSumHtml();
+    if (keep) { main.scrollTop = keep.main; const sh = $('.sheet'); if (sh) { sh.scrollTop = keep.top; sh.scrollLeft = keep.left; } }
+    lastRenderMode = S.mode;
   }
+  let lastRenderMode = null;
   const rowOf = (el) => { const tr = el.closest('tr[data-id]'); return tr ? { tr, r: S[S.mode].rows.find((x) => x.id === tr.dataset.id) } : {}; };
 
   document.addEventListener('click', async (e) => {
