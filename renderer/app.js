@@ -338,22 +338,12 @@
 
   // ------------------------------------------------------------ 본예산 모드
   function bonApply(r, k, val) {
-    // 마지막에 직접 적은 쪽(요구금액 또는 단가)을 기준으로 나머지를 계산해요
-    if (k === 'target') { r.target = Math.round(toNum(val)); r.lock = 'amount'; }
-    else if (k === 'people' || k === 'times') r[k] = posInt(val) || '';
-    else if (k === 'price') { r.price = toNum(val) || ''; r.lock = r.price ? 'price' : 'amount'; }
-    else if (k === 'formula') { r.formula = val; r.formulaAuto = !String(val).trim(); return; }
-    else { r[k] = val; if (!['peopleUnit', 'timesUnit'].includes(k)) return; }
-    if (r.lock === 'price' && toNum(r.price)) {
-      r.amount = C.product(r); r.target = r.amount; r.formulaAuto = true; r.adjNote = '';
-      return;
-    }
-    // 요구금액 → 인원·횟수로 나눠 단가 구하기
-    if (r.people || r.times) {
-      const s = C.solve(r.target, r.people, r.times);
-      r.price = s.price || ''; r.amount = s.amount; r.formulaAuto = true;
-      r.adjNote = s.adjusted ? `${won(r.target)} → ${won(s.amount)}원 (단가 올림)` : '';
-    } else { r.amount = Math.round(toNum(r.target)); r.price = ''; r.adjNote = ''; }
+    // 고정(체크)한 칸은 그대로 두고, 나머지 칸 중 하나를 다시 계산해요(core.js bonRecalc)
+    if (k === 'target') { r.amount = Math.round(toNum(val)); r.target = r.amount; if (!(r.fix && r.fix.amount)) r.lock = 'amount'; return C.bonRecalc(r, 'amount'); }
+    if (k === 'price') { r.price = toNum(val) || ''; r.lock = r.price ? 'price' : 'amount'; return C.bonRecalc(r, 'price'); }
+    if (k === 'people' || k === 'times') { r[k] = posInt(val) || ''; return C.bonRecalc(r, k); }
+    if (k === 'formula') { r.formula = val; r.formulaAuto = !String(val).trim(); return; }
+    r[k] = val;
   }
   function bonRefresh(tr, r) {
     const act = document.activeElement;
@@ -370,6 +360,13 @@
     const noFormula = rows.filter((r) => toNum(r.amount) && !C.bonFormula(r)).length;
     return `<div>줄 수<b>${rows.length}</b></div><div>요구금액 합계<b>${won(tot)}</b></div><div>올해 예산현액 합계<b>${won(ref)}</b></div><div>산출식 빈 줄<b class="${noFormula ? 'down' : ''}">${noFormula}</b></div>${S.bon.last ? `<div>새 항목<b class="newc">${rows.filter((r) => r.isNew).length}</b></div><div>작년에만<b>${(S.bon.gone || []).length}</b></div>` : ''}`;
   }
+  const fixed = (r, f) => (r.fix && r.fix[f] ? ' fixed' : '');
+  const fixBox = (r, f) => `<label class="fix" title="체크하면 고정돼서 자동 계산으로 바뀌지 않아요"><input type="checkbox" data-fix="${f}" ${r.fix && r.fix[f] ? 'checked' : ''}><span>고정</span></label>`;
+  const bonCalcHtml = (r) => `<div class="calc">
+      ${fixBox(r, 'price')}<input class="${fixed(r, 'price').trim()}" data-k="price" placeholder="단가" value="${esc(r.price ? won(r.price) : '')}" inputmode="numeric"><span>원×</span>
+      ${fixBox(r, 'people')}<input class="s${fixed(r, 'people')}" data-k="people" placeholder="인원" value="${esc(r.people || '')}" inputmode="numeric">${unitSel(PEOPLE_UNITS, r.peopleUnit, 'peopleUnit')}<span>×</span>
+      ${fixBox(r, 'times')}<input class="s${fixed(r, 'times')}" data-k="times" placeholder="횟수" value="${esc(r.times || '')}" inputmode="numeric">${unitSel(TIMES_UNITS, r.timesUnit, 'timesUnit')}
+    </div>`;
   function bonRowHtml(r, i, all) {
     const auto = r.formulaAuto !== false && toNum(r.price);
     const inp = (k, ph) => `<input class="t" size="4" data-k="${k}" value="${esc(r[k])}" placeholder="${ph || ''}">`;
@@ -378,8 +375,8 @@
     return `<tr data-id="${r.id}" class="${grpClass(r, all[i - 1])}${r.isNew ? ' is-new' : ''}${r.revived ? ' is-revived' : ''}${sel.has(r.id) ? ' sel' : ''}">
       <td class="c pick"><input type="checkbox" data-sel ${sel.has(r.id) ? 'checked' : ''} title="여러 줄을 골라 한꺼번에 지울 수 있어요"></td>
       <td>${inp('policy')}</td><td>${inp('unit')}</td><td>${inp('sub')}</td><td>${inp('item')}</td><td>${inp('cost')}</td><td>${inp('name')}${tag}</td>
-      <td>${calcHtml(r, false)}<div class="btxt"><input data-k="formula" value="${esc(C.bonFormula(r))}" placeholder="인원·횟수를 넣으면 자동으로 써져요"><span class="auto" data-out="auto">${auto ? '자동' : ''}</span></div></td>
-      <td class="num"><input class="amt" data-k="target" value="${won(r.amount)}" inputmode="numeric">
+      <td>${bonCalcHtml(r)}<div class="btxt"><input data-k="formula" value="${esc(C.bonFormula(r))}" placeholder="인원·횟수를 넣으면 자동으로 써져요"><span class="auto" data-out="auto">${auto ? '자동' : ''}</span></div></td>
+      <td class="num"><div class="amtrow">${fixBox(r, 'amount')}<input class="amt${fixed(r, 'amount')}" data-k="target" value="${won(r.amount)}" inputmode="numeric"></div>
         <span class="adj" data-out="adj">${esc(r.adjNote || '')}</span>
         ${r.ref ? `<span class="hint">올해 ${won(r.ref.budget)} · 집행 ${won(r.ref.committed)}</span>` : ''}
         ${L ? `<span class="hint last" title="${esc(L.formula || '')}">작년 ${L.kind === 'req' ? '요구' : '예산'} ${won(L.amount)}</span>` : ''}</td>
@@ -421,6 +418,7 @@
       <li>필요 없는 줄은 [－], 더할 줄은 [＋](바로 아래에 같은 사업으로) 또는 맨 아래 [빈 줄 추가]를 눌러요. 여러 줄은 줄의 빈 곳(또는 맨 앞 체크칸)을 눌러 고르고 [고른 줄 삭제]로 한꺼번에 지워요. Shift를 누르고 누르면 사이 줄이 모두 골라져요.</li>
       <li><b>요구금액</b>을 적고 <b>인원·횟수(개수)</b>를 넣으면 단가가 저절로 계산돼요. 딱 나눠떨어지지 않으면 단가를 원 단위로 올리고 요구금액을 산출식 결과로 맞춰요(주황 글씨로 알려 줘요).</li>
       <li>단가를 직접 적으면 단가×인원×횟수가 요구금액이 돼요.</li>
+      <li><b>고정</b>: 요구금액·단가·인원·횟수 옆 체크칸을 체크하면 그 칸은 자동 계산으로 바뀌지 않고, 체크하지 않은 칸이 다시 계산돼요. 예) 요구금액과 단가를 고정하고 인원을 바꾸면 횟수가 계산돼요.</li>
       <li>사업담당자·제출 기한을 채우고 [엑셀로 내보내기]를 눌러요.</li>
       <li>중간에 멈춰도 돼요. 내보낸 엑셀을 나중에 다시 넣으면 하던 작업이 이어서 열려요. 자세한 건 위쪽 [가이드]를 눌러 봐요.</li>
     </ol></details>
@@ -528,6 +526,13 @@
   function onEdit(e) {
     const el = e.target;
     if (el.dataset.m) { S[S.mode].meta[el.dataset.m] = el.value; save(); return; }
+    if (el.dataset.fix) {
+      if (e.type !== 'change') return;
+      const { tr, r } = rowOf(el); if (!r) return;
+      r.fix = { ...(r.fix || {}), [el.dataset.fix]: el.checked };
+      const inp = tr.querySelector(`[data-k="${el.dataset.fix === 'amount' ? 'target' : el.dataset.fix}"]`); if (inp) inp.classList.toggle('fixed', el.checked);
+      save(); return;
+    }
     const k = el.dataset.k; if (!k) return;
     if (k === 'withZero') { S.bon.withZero = el.checked; save(); return; }
     if (e.type === 'input' && (NUMK.has(k) || el.tagName === 'SELECT')) return;

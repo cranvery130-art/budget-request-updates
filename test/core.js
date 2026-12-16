@@ -28,6 +28,16 @@ const C = require('../renderer/core.js');
   assert.strictEqual(C.readLastYear(sheet).kind, 'req');
   assert.throws(() => C.readLastYear({ resume: { mode: 'chu', data: { rows: [] } } }), /추가경정/);
   assert.throws(() => C.readLastYear([['아무것도'], ['없음']]), /읽지 못했어요/);
+  // 고정 칸 자동 계산
+  const R = (o) => C.bonRecalc({ amount: 0, price: '', people: '', times: '', ...o.r }, o.k);
+  let x = R({ r: { amount: 1000000, people: 3, times: 1 }, k: 'amount' }); assert.strictEqual(x.price, 333334); assert.strictEqual(x.amount, 1000002);
+  x = R({ r: { amount: 1000000, people: 4, times: 1, fix: { amount: true } }, k: 'people' }); assert.strictEqual(x.price, 250000); assert.strictEqual(x.amount, 1000000);
+  x = R({ r: { amount: 1000000, price: 250000, people: 2, times: 1, lock: 'price', fix: { price: true } }, k: 'people' }); assert.strictEqual(x.amount, 500000); assert.strictEqual(x.price, 250000);
+  x = R({ r: { amount: 1000000, price: 250000, people: 2, times: 1, fix: { price: true, amount: true } }, k: 'people' }); assert.strictEqual(x.times, 2); assert.strictEqual(x.amount, 1000000);
+  x = R({ r: { amount: 1000000, price: 300000, people: 1, times: 1, fix: { price: true, amount: true } }, k: 'people' }); assert.strictEqual(x.times, 4); assert.strictEqual(x.amount, 1000000); assert.ok(/달라요/.test(x.adjNote));
+  x = R({ r: { amount: 1200000, price: 300000, people: 2, times: 1, fix: { amount: true, people: true } }, k: 'price' }); assert.strictEqual(x.times, 2); assert.strictEqual(x.amount, 1200000);
+  x = R({ r: { amount: 900000, price: 300000, people: 2, times: 2, fix: { amount: true, price: true, people: true, times: true } }, k: 'amount' }); assert.ok(/1,200,000원이 요구금액과 달라요/.test(x.adjNote));
+  x = R({ r: { amount: 500000, people: '', times: '' }, k: 'amount' }); assert.strictEqual(x.price, '');
   const card = process.argv[2];
   if (card) {
     const items = C.parseCard(X.readXls(fs.readFileSync(card)).rows);

@@ -199,3 +199,16 @@ table.form tbody tr.sel td,table.form tbody tr.sel.band td,table.form tbody tr.s
 table.form tbody tr.sel td:first-child{box-shadow:inset 4px 0 0 var(--navy)}
 table.form.bon .adj{white-space:normal}
 .top-btn .ver{opacity:.75;font-size:11.5px;margin-left:2px}
+
+/* 고정 체크(본예산 요구금액·단가·인원·횟수) */
+label.fix{display:inline-flex;flex-direction:column;align-items:center;gap:0;cursor:pointer;line-height:1;margin-right:1px}
+label.fix input[type=checkbox]{width:13px;height:13px;margin:0}
+label.fix span{font-size:9.5px;color:var(--muted);margin-top:1px}
+label.fix:has(input:checked) span{color:var(--warn);font-weight:700}
+.calc input.fixed,input.amt.fixed{background:#fff6e0;border-color:var(--warn-line);font-weight:700}
+.amtrow{display:flex;align-items:center;gap:3px}
+table.form.bon .calc input:not([type=checkbox]){width:74px}
+table.form.bon .calc input.s{width:40px}
+table.form.bon .calc{gap:2px}
+table.form.bon .amt{min-width:92px}
+table.form.bon td.num .hint{white-space:normal}

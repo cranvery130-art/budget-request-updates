@@ -81,6 +81,44 @@
     return { price, amount, adjusted: amount !== t };
   }
 
+  // ---------------------------------------------------------------- 본예산: 고정 칸을 뺀 나머지 칸 자동 계산
+  // 요구금액 = 단가 × 인원 × 횟수. 칸마다 '고정' 체크가 있고, 고정한 칸은 자동 계산으로 바뀌지 않아요.
+  // 방금 고친 칸(k)도 바꾸지 않고, 나머지 칸 중 하나를 아래 순서로 골라 다시 계산해요.
+  //  · 요구금액을 고치면: 단가 → 횟수 → 인원
+  //  · 단가를 고치면: 요구금액 → 횟수 → 인원
+  //  · 인원·횟수를 고치면: 단가가 비었거나 마지막에 요구금액을 적었으면 단가 → 요구금액, 아니면 요구금액 → 단가, 그다음 나머지 수
+  // 딱 나눠떨어지지 않으면 올림하고, 요구금액이 고정이 아니면 요구금액을 산출식 결과로 맞춰요(세출 절상). 고정이면 알려만 줘요.
+  function bonRecalc(r, k) {
+    const fx = r.fix || {};
+    const free = (f) => f !== k && !fx[f];
+    const A = Math.round(toNum(r.amount)), P = toNum(r.price), N = posInt(r.people), T = posInt(r.times);
+    r.adjNote = '';
+    let order;
+    if (k === 'amount') order = ['price', 'times', 'people'];
+    else if (k === 'price') order = ['amount', 'times', 'people'];
+    else {
+      order = !P || r.lock !== 'price' ? ['price', 'amount'] : ['amount', 'price'];
+      order.push(k === 'people' ? 'times' : 'people');
+    }
+    const t = order.find(free);
+    const settle = (prod, what) => {
+      if (prod === A) return;
+      if (!fx.amount) { r.amount = prod; r.target = prod; r.adjNote = `${won(A)} → ${won(prod)}원 (${what} 올림)`; }
+      else r.adjNote = `산출식 결과 ${won(prod)}원이 요구금액과 달라요`;
+    };
+    if (t === 'amount') { if (P) { r.amount = product(r); r.target = r.amount; } }
+    else if (t === 'price') {
+      if (A > 0 && (N || T)) { const n = (N || 1) * (T || 1); r.price = Math.ceil(A / n); settle(r.price * n, '단가'); } else r.price = '';
+    } else if (t === 'people' || t === 'times') {
+      const other = t === 'people' ? (T || 1) : (N || 1);
+      if (A > 0 && P > 0) { const v = Math.max(1, Math.ceil(A / (P * other))); r[t] = v; settle(Math.round(P * v * other), t === 'people' ? '인원' : '횟수'); }
+    } else if (P) {
+      const prod = product(r); if (prod !== A) r.adjNote = `산출식 결과 ${won(prod)}원이 요구금액과 달라요`;
+    }
+    r.formulaAuto = true;
+    return r;
+  }
+
   // ---------------------------------------------------------------- 엑셀 공통
   const thin = { style: 'thin', color: { argb: 'FF000000' } };
   const BOX = { top: thin, left: thin, bottom: thin, right: thin };
@@ -355,6 +393,6 @@
   }
 
   root.Core = { toNum, won, posInt, parseCard, basisText, product, solve, buildChu, buildBon, addResume, readResume, chuBasis, bonFormula, txt,
-    parseFormula, parseRequestSheet, readLastYear, compareYears };
+    parseFormula, parseRequestSheet, readLastYear, compareYears, bonRecalc };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
