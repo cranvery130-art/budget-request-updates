@@ -212,3 +212,10 @@ table.form.bon .calc input.s{width:40px}
 table.form.bon .calc{gap:2px}
 table.form.bon .amt{min-width:92px}
 table.form.bon td.num .hint{white-space:normal}
+
+/* 산출식 곱하기 칸 더하기 [+] */
+table.form.bon .calc.has-x{flex-wrap:wrap;row-gap:3px;white-space:normal}
+.calc .xf{display:inline-flex;align-items:center;gap:1px;padding:1px 2px;background:#f1f5fb;border:1px dashed var(--navy-line);border-radius:2px}
+.calc .xdel{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:11px;padding:0 2px;height:20px}
+.calc .xdel:hover{color:var(--bad)}
+.calc .addf{height:26px;min-width:26px;padding:0 6px;font-weight:700;color:var(--navy)}

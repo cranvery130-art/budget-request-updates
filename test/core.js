@@ -28,6 +28,12 @@ const C = require('../renderer/core.js');
   assert.strictEqual(C.readLastYear(sheet).kind, 'req');
   assert.throws(() => C.readLastYear({ resume: { mode: 'chu', data: { rows: [] } } }), /추가경정/);
   assert.throws(() => C.readLastYear([['아무것도'], ['없음']]), /읽지 못했어요/);
+  // [+] 곱하기 칸
+  assert.strictEqual(C.basisText({ price: 25000, people: 2, extra: [{ n: 12, u: '월' }], times: 2 }), '25,000원×2명×12월×2회=1,200,000원');
+  assert.strictEqual(C.product({ price: 1000, people: 2, extra: [{ n: 3, u: '일' }, { n: '', u: '월' }] }), 6000);
+  assert.deepStrictEqual(C.parseFormula('25,000원×2명×12월×2회=1,200,000원').extra, [{ n: 12, u: '월' }]);
+  let y = C.bonRecalc({ amount: 1200000, price: '', people: 2, times: 2, extra: [{ n: 12, u: '월' }] }, 'extra'); assert.strictEqual(y.price, 25000);
+  y = C.bonRecalc({ amount: 1200000, price: 25000, people: 2, times: '', extra: [{ n: 12, u: '월' }], fix: { amount: true, price: true } }, 'extra'); assert.strictEqual(y.times, 2);
   // 고정 칸 자동 계산
   const R = (o) => C.bonRecalc({ amount: 0, price: '', people: '', times: '', ...o.r }, o.k);
   let x = R({ r: { amount: 1000000, people: 3, times: 1 }, k: 'amount' }); assert.strictEqual(x.price, 333334); assert.strictEqual(x.amount, 1000002);

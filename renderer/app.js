@@ -144,7 +144,7 @@
       if (!r.unit && l.unit) r.unit = l.unit;
       if (toNum(r.price) || r.people || r.times) return;
       if (l.people || l.times) {
-        r.people = l.people || ''; r.peopleUnit = l.peopleUnit || '명'; r.times = l.times || ''; r.timesUnit = l.timesUnit || '회';
+        r.people = l.people || ''; r.peopleUnit = l.peopleUnit || '명'; r.times = l.times || ''; r.timesUnit = l.timesUnit || '회'; if (l.extra && l.extra.length) r.extra = l.extra.map((x) => ({ ...x }));
         bonApply(r, 'people', r.people);
       } else if (l.formula && Math.round(toNum(l.amount)) === Math.round(toNum(r.amount)) && !r.formula) { r.formula = l.formula; r.formulaAuto = false; }
     });
@@ -156,7 +156,7 @@
     const r = bonRowFrom({ sub: l.sub, item: l.item, cost: l.cost, name: l.name, budget: null });
     r.ref = null; r.policy = l.policy || ''; r.unit = l.unit || ''; r.target = l.amount || 0; r.amount = l.amount || 0;
     r.revived = String(j); r.lastRef = { amount: l.amount, kind: D.last.kind, formula: l.formula || '' };
-    if (l.price) { Object.assign(r, { price: l.price, people: l.people || '', peopleUnit: l.peopleUnit || '명', times: l.times || '', timesUnit: l.timesUnit || '회' }); bonApply(r, 'price', r.price); }
+    if (l.price) { Object.assign(r, { price: l.price, people: l.people || '', peopleUnit: l.peopleUnit || '명', times: l.times || '', timesUnit: l.timesUnit || '회', extra: (l.extra || []).map((x) => ({ ...x })) }); bonApply(r, 'price', r.price); }
     else if (l.formula) { r.formula = l.formula; r.formulaAuto = false; }
     let at = -1; D.rows.forEach((x, i) => { if (C.txt(x.sub) === C.txt(l.sub)) at = i; });
     D.rows.splice(at >= 0 ? at + 1 : D.rows.length, 0, r);
@@ -345,6 +345,13 @@
     if (k === 'formula') { r.formula = val; r.formulaAuto = !String(val).trim(); return; }
     r[k] = val;
   }
+  // 한 줄만 다시 그려요(표 스크롤·줄 색은 그대로)
+  function redrawRow(tr, r) {
+    const rows = S.bon.rows; const i = rows.indexOf(r); const cls = tr.className;
+    tr.outerHTML = bonRowHtml(r, i, rows);
+    const nt = document.querySelector(`tr[data-id="${r.id}"]`); if (nt) nt.className = cls;
+    const sum = $('#sum'); if (sum) sum.innerHTML = bonSumHtml();
+  }
   function bonRefresh(tr, r) {
     const act = document.activeElement;
     const set = (k, v) => { const el = tr.querySelector(`[data-k="${k}"]`); if (el && el !== act) el.value = v; };
@@ -362,10 +369,12 @@
   }
   const fixed = (r, f) => (r.fix && r.fix[f] ? ' fixed' : '');
   const fixBox = (r, f) => `<label class="fix" title="체크하면 고정돼서 자동 계산으로 바뀌지 않아요"><input type="checkbox" data-fix="${f}" ${r.fix && r.fix[f] ? 'checked' : ''}><span>고정</span></label>`;
-  const bonCalcHtml = (r) => `<div class="calc">
+  const bonCalcHtml = (r) => `<div class="calc${(r.extra || []).length ? ' has-x' : ''}">
       ${fixBox(r, 'price')}<input class="${fixed(r, 'price').trim()}" data-k="price" placeholder="단가" value="${esc(r.price ? won(r.price) : '')}" inputmode="numeric"><span>원×</span>
       ${fixBox(r, 'people')}<input class="s${fixed(r, 'people')}" data-k="people" placeholder="인원" value="${esc(r.people || '')}" inputmode="numeric">${unitSel(PEOPLE_UNITS, r.peopleUnit, 'peopleUnit')}<span>×</span>
+      ${(r.extra || []).map((x, i) => `<span class="xf"><input class="s" data-x="${i}" placeholder="수" value="${esc(x.n || '')}" inputmode="numeric"><select data-xu="${i}">${TIMES_UNITS.map((u) => `<option ${u === x.u ? 'selected' : ''}>${u}</option>`).join('')}</select><button class="xdel" data-act="delFactor" data-i="${i}" title="이 곱하기 칸 빼기">✕</button></span><span>×</span>`).join('')}
       ${fixBox(r, 'times')}<input class="s${fixed(r, 'times')}" data-k="times" placeholder="횟수" value="${esc(r.times || '')}" inputmode="numeric">${unitSel(TIMES_UNITS, r.timesUnit, 'timesUnit')}
+      ${(r.extra || []).length < 3 ? '<button class="btn sm addf" data-act="addFactor" title="곱할 칸(월·일·시간 등)을 하나 더 넣어요">＋</button>' : ''}
     </div>`;
   function bonRowHtml(r, i, all) {
     const auto = r.formulaAuto !== false && toNum(r.price);
@@ -418,6 +427,7 @@
       <li>필요 없는 줄은 [－], 더할 줄은 [＋](바로 아래에 같은 사업으로) 또는 맨 아래 [빈 줄 추가]를 눌러요. 여러 줄은 줄의 빈 곳(또는 맨 앞 체크칸)을 눌러 고르고 [고른 줄 삭제]로 한꺼번에 지워요. Shift를 누르고 누르면 사이 줄이 모두 골라져요.</li>
       <li><b>요구금액</b>을 적고 <b>인원·횟수(개수)</b>를 넣으면 단가가 저절로 계산돼요. 딱 나눠떨어지지 않으면 단가를 원 단위로 올리고 요구금액을 산출식 결과로 맞춰요(주황 글씨로 알려 줘요).</li>
       <li>단가를 직접 적으면 단가×인원×횟수가 요구금액이 돼요.</li>
+      <li>산출식 끝의 <b>[＋]</b>를 누르면 곱할 칸(월·일·시간 등)이 하나 더 생겨요(최대 3개). 예) 25,000원×2명×12월×2회. 칸 옆 ✕로 빼요.</li>
       <li><b>고정</b>: 요구금액·단가·인원·횟수 옆 체크칸을 체크하면 그 칸은 자동 계산으로 바뀌지 않고, 체크하지 않은 칸이 다시 계산돼요. 예) 요구금액과 단가를 고정하고 인원을 바꾸면 횟수가 계산돼요.</li>
       <li>사업담당자·제출 기한을 채우고 [엑셀로 내보내기]를 눌러요.</li>
       <li>중간에 멈춰도 돼요. 내보낸 엑셀을 나중에 다시 넣으면 하던 작업이 이어서 열려요. 자세한 건 위쪽 [가이드]를 눌러 봐요.</li>
@@ -503,6 +513,14 @@
     if (act === 'uncheckAll') { D.rows.forEach((r) => { r.include = false; }); save(); render(); return; }
     if (act === 'addEnd') { D.rows.push(bonRowFrom({ budget: null })); D.rows[D.rows.length - 1].ref = null; D.rows[D.rows.length - 1].target = 0; D.rows[D.rows.length - 1].amount = 0; save(); render(); focusRow(D.rows[D.rows.length - 1].id); return; }
     const { tr, r } = rowOf(b); if (!r) return;
+    if (act === 'addFactor' || act === 'delFactor') {
+      r.extra = Array.isArray(r.extra) ? r.extra : [];
+      if (act === 'addFactor') r.extra.push({ n: '', u: '월' }); else r.extra.splice(Number(b.dataset.i), 1);
+      if (act === 'delFactor') C.bonRecalc(r, 'extra');
+      redrawRow(tr, r); save();
+      if (act === 'addFactor') { const el = document.querySelector(`tr[data-id="${r.id}"] [data-x="${r.extra.length - 1}"]`); if (el) el.focus(); }
+      return;
+    }
     if (act === 'useCommitted' || act === 'useBase') {
       r.A = Math.round(toNum(act === 'useCommitted' ? r.committed : r.B)); r.plus = ''; r.price = ''; r.basisAuto = true;
       if (r.A !== Math.round(toNum(r.B))) r.include = true;
@@ -547,6 +565,13 @@
       const inp = tr.querySelector(`[data-k="${el.dataset.fix === 'amount' ? 'target' : el.dataset.fix}"]`); if (inp) inp.classList.toggle('fixed', el.checked);
       save(); return;
     }
+    if (el.dataset.x != null || el.dataset.xu != null) {
+      const { tr, r } = rowOf(el); if (!r || !Array.isArray(r.extra)) return;
+      if (el.dataset.xu != null) { if (e.type !== 'change') return; r.extra[Number(el.dataset.xu)].u = el.value; bonRefresh(tr, r); save(); return; }
+      if (e.type !== 'change') return;
+      r.extra[Number(el.dataset.x)].n = posInt(el.value) || ''; el.value = r.extra[Number(el.dataset.x)].n;
+      C.bonRecalc(r, 'extra'); bonRefresh(tr, r); save(); return;
+    }
     const k = el.dataset.k; if (!k) return;
     if (k === 'withZero') { S.bon.withZero = el.checked; save(); return; }
     if (e.type === 'input' && MONEYK.has(k)) liveComma(el);
@@ -562,7 +587,7 @@
   document.addEventListener('mousedown', (e) => { if (e.shiftKey && S.mode === 'bon' && e.target.closest('table.bon tbody tr[data-id]') && !e.target.closest('input,select,button')) e.preventDefault(); });
   document.addEventListener('input', onEdit);
   document.addEventListener('change', onEdit);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input[data-k]')) e.target.blur(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input[data-k], input[data-x]')) e.target.blur(); });
 
   $('#filePick').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadCard(f); });
   $('#lastPick').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadLast(f); });

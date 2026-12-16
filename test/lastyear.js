@@ -67,6 +67,18 @@ async function fakeLastReq(file) {
   await p.keyboard.press('Backspace'); await p.keyboard.press('Backspace'); console.log('after 2 backspace →', await p.inputValue(pr));
   await p.locator(pr).screenshot({ path: path.join(out, 'lastyear-comma.png') });
   await p.fill(pr, ''); await p.press(pr, 'Enter');
+  // 산출식 [+]: 곱하기 칸 더하기
+  const r6 = 'table.bon tbody tr[data-id]:nth-child(6)';
+  await p.fill(`${r6} [data-k=price]`, '10000'); await p.press(`${r6} [data-k=price]`, 'Enter');
+  await p.fill(`${r6} [data-k=people]`, '2'); await p.press(`${r6} [data-k=people]`, 'Enter');
+  await p.click(`${r6} [data-act=addFactor]`); await p.waitForTimeout(100);
+  await p.fill(`${r6} [data-x="0"]`, '12'); await p.press(`${r6} [data-x="0"]`, 'Enter'); await p.waitForTimeout(150);
+  const fx = await p.evaluate((s) => [document.querySelector(`${s} [data-k=formula]`).value, document.querySelector(`${s} [data-k=target]`).value], r6);
+  console.log('extra factor →', fx.join(' | '));
+  if (fx[0] !== '10,000원×2명×12월=240,000원' || fx[1] !== '240,000') throw new Error('곱하기 칸이 계산에 안 들어갔어요');
+  await p.locator(r6).screenshot({ path: path.join(out, 'lastyear-extra.png') });
+  await p.click(`${r6} [data-act=delFactor]`); await p.waitForTimeout(100);
+  console.log('after remove →', await p.inputValue(`${r6} [data-k=formula]`));
   // 고정 체크: 요구금액 고정 → 인원을 바꾸면 단가가 다시 계산되고 금액은 그대로
   const row1 = 'table.bon tbody tr[data-id]:nth-child(2)';
   await p.check(`${row1} [data-fix=amount]`);
