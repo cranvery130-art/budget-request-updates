@@ -104,6 +104,13 @@ async function fakeLastReq(file) {
   const rs = C.readResume(wb); const ws = wb.worksheets[0];
   const names = []; for (let r = 6; r <= ws.rowCount; r++) names.push(ws.getCell(r, 6).value);
   console.log('exported rows', names.filter(Boolean).join(', '), '| resume has last', !!rs.data.last, 'gone', rs.data.gone.length);
+  // 줄을 지워도 보던 자리에 머물러요
+  await p.evaluate(() => { document.querySelector('.sheet').scrollTop = 200; document.querySelector('#main').scrollTop = 300; });
+  const pos0 = await p.evaluate(() => [document.querySelector('#main').scrollTop, document.querySelector('.sheet').scrollTop]);
+  await p.click('table.bon tbody tr[data-id]:nth-child(5) [data-act=del]'); await p.waitForTimeout(150);
+  const pos1 = await p.evaluate(() => [document.querySelector('#main').scrollTop, document.querySelector('.sheet').scrollTop]);
+  console.log('scroll before/after delete', pos0.join(','), '→', pos1.join(','));
+  if (pos1[0] === 0 && pos0[0] > 0) throw new Error('삭제 뒤 맨 위로 올라갔어요');
   // 여러 줄 고르기·한꺼번에 지우기: 줄 빈 곳 클릭 + Shift 클릭
   const before = await p.locator('table.bon tbody tr[data-id]').count();
   await p.click('table.bon tbody tr[data-id]:nth-child(1) td.pick');
