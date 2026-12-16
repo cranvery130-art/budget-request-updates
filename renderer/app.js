@@ -114,7 +114,7 @@
   function bonRowFrom(it) {
     return { id: newId(), policy: '', unit: '', sub: it.sub || '', item: it.item || '', cost: it.cost || '', name: it.name || '',
       target: it.budget || 0, amount: it.budget || 0, price: '', people: '', peopleUnit: '명', times: '', timesUnit: '회', formula: '', formulaAuto: true,
-      owner: '', ref: it.budget != null ? { budget: it.budget, committed: it.committed } : null };
+      owner: S.bon.meta.owner || '', ref: it.budget != null ? { budget: it.budget, committed: it.committed } : null };
   }
 
   // ------------------------------------------------------------ 작년도 파일(본예산, 선택)
@@ -389,7 +389,7 @@
         <span class="adj" data-out="adj">${esc(r.adjNote || '')}</span>
         ${r.ref ? `<span class="hint">올해 ${won(r.ref.budget)} · 집행 ${won(r.ref.committed)}</span>` : ''}
         ${L ? `<span class="hint last" title="${esc(L.formula || '')}">작년 ${L.kind === 'req' ? '요구' : '예산'} ${won(L.amount)}</span>` : ''}</td>
-      <td>${inp('owner', S.bon.meta.owner || '예: 홍길동')}</td>
+      <td>${inp('owner', '예: 홍길동')}</td>
       <td class="rowact"><button class="btn sm" data-act="addBelow" title="아래에 같은 사업으로 줄 추가">＋</button><button class="btn sm" data-act="del" title="이 줄 삭제">－</button></td>
     </tr>`;
   }
@@ -448,7 +448,7 @@
       <tbody>${D.rows.map(bonRowHtml).join('')}</tbody>
     </table><div class="addbar"><button class="btn sm" data-act="addEnd">＋ 맨 아래에 빈 줄 추가</button></div></div>
     ${goneHtml(D)}
-    <p class="foot">정책사업·단위사업은 서식 안내대로 비워 둬도 돼요. 사업담당자 칸을 비우면 위의 사업담당자 이름이 들어가요.</p>` : ''}`;
+    <p class="foot">정책사업·단위사업은 서식 안내대로 비워 둬도 돼요. 위의 사업담당자에 이름을 적으면 표의 사업담당자 칸에 바로 들어가요(줄마다 다른 이름을 적은 칸은 그대로예요).</p>` : ''}`;
   }
   function bonNote(m) {
     const lines = [`** 사업담당자: ${m.owner || ''}  (인)`];
@@ -563,7 +563,19 @@
   }
   function onEdit(e) {
     const el = e.target;
-    if (el.dataset.m) { S[S.mode].meta[el.dataset.m] = el.value; save(); return; }
+    if (el.dataset.m) {
+      const D = S[S.mode]; const before = D.meta[el.dataset.m];
+      D.meta[el.dataset.m] = el.value;
+      // 본예산 위쪽 사업담당자를 고치면, 표에서 비어 있거나 위 이름 그대로인 줄의 사업담당자도 바로 바뀌어요(따로 적은 이름은 그대로)
+      if (S.mode === 'bon' && el.dataset.m === 'owner') {
+        D.rows.forEach((r) => {
+          if (r.owner && r.owner !== before) return;
+          r.owner = el.value;
+          const c = document.querySelector(`tr[data-id="${r.id}"] [data-k="owner"]`); if (c) c.value = el.value;
+        });
+      }
+      save(); return;
+    }
     if (el.dataset.fix) {
       if (e.type !== 'change') return;
       const { tr, r } = rowOf(el); if (!r) return;

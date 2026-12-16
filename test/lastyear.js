@@ -59,6 +59,13 @@ async function fakeLastReq(file) {
   if (stat.fresh !== 2 || stat.gone !== 1) throw new Error('새 항목 2개·작년에만 1개여야 해요');
   if (!stat.formulas[0].includes('×3명×2회')) throw new Error('작년 인원·횟수가 채워지지 않았어요');
   await p.screenshot({ path: path.join(out, 'lastyear-1.png') });
+  // 위 사업담당자를 적으면 표의 사업담당자 칸에 바로 들어가요(따로 적은 칸은 그대로)
+  await p.fill('table.bon tbody tr[data-id]:nth-child(2) [data-k=owner]', '김철수');
+  await p.fill('[data-m=owner]', '홍길동');
+  const owners = await p.evaluate(() => [...document.querySelectorAll('table.bon [data-k=owner]')].map((e) => e.value).join(','));
+  console.log('owners →', owners);
+  if (!/^홍길동,김철수,홍길동/.test(owners)) throw new Error('사업담당자가 표에 바로 들어가지 않았어요');
+  await p.fill('[data-m=owner]', '');
   // 금액 칸은 쓰는 동안 쉼표가 바로 붙어요
   const pr = 'table.bon tbody tr[data-id]:nth-child(6) [data-k=price]';
   await p.click(pr); await p.locator(pr).pressSequentially('1234567');
