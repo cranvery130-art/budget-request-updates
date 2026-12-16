@@ -270,6 +270,91 @@
     return { mode, data };
   }
 
-  root.Core = { toNum, won, posInt, parseCard, basisText, product, solve, buildChu, buildBon, addResume, readResume, chuBasis, bonFormula, txt };
+  // ---------------------------------------------------------------- 작년도 파일과 비교
+  const TIMES_LIKE = /^(회|월|일|시간|차시|박)$/;
+  // 이 프로그램이 쓰는 산출식(25,000원×2명×12월=600,000원)을 단가·인원·횟수로 다시 나눠요. 못 나누면 null.
+  function parseFormula(s) {
+    const t = String(s == null ? '' : s).replace(/\s/g, '');
+    const m = t.match(/^([\d,]+)원((?:[×xX*]\d+[^\d×xX*=]*){0,2})=([\d,]+)원?$/);
+    if (!m) return null;
+    const price = toNum(m[1]);
+    const f = [...m[2].matchAll(/[×xX*](\d+)([^\d×xX*=]*)/g)].map((x) => ({ n: Number(x[1]), u: x[2] }));
+    const p = { price, people: '', peopleUnit: '명', times: '', timesUnit: '회' };
+    if (f.length === 2) { p.people = f[0].n; p.peopleUnit = f[0].u || '명'; p.times = f[1].n; p.timesUnit = f[1].u || '회'; }
+    else if (f.length === 1) { if (TIMES_LIKE.test(f[0].u)) { p.times = f[0].n; p.timesUnit = f[0].u; } else { p.people = f[0].n; p.peopleUnit = f[0].u || '명'; } }
+    if (product(p) !== Math.round(toNum(m[3]))) return null;
+    return p;
+  }
+  // 본예산 편성 요구서 모양의 표(이 프로그램으로 내보낸 것, 학교 서식으로 쓴 것)를 읽어요.
+  function parseRequestSheet(rows) {
+    const norm = (v) => String(v ?? '').replace(/\s/g, '');
+    let h = -1;
+    for (let r = 0; r < Math.min(rows.length, 30); r++) {
+      const row = (rows[r] || []).map(norm);
+      if (row.some((v) => /세부사업/.test(v)) && row.some((v) => /요구금액|요구액/.test(v))) { h = r; break; }
+    }
+    if (h < 0) throw new Error('본예산 편성 요구서의 제목 줄(세부사업명·요구금액)을 찾지 못했어요.');
+    const head = (rows[h] || []).map(norm);
+    const col = (re) => head.findIndex((v) => re.test(v));
+    const C = { policy: col(/정책사업/), unit: col(/단위사업/), sub: col(/세부사업/), item: col(/세부항목/), cost: col(/원가통계|비목/),
+      name: col(/산출내역/), formula: col(/산출식|산출기초/), amount: col(/요구금액|요구액/), owner: col(/담당자/) };
+    const get = (row, k) => (C[k] >= 0 ? row[C[k]] : '');
+    const items = []; const carry = {};
+    for (let r = h + 1; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const first = norm(row.find((v) => norm(v) !== ''));
+      if (!first) continue;
+      if (/^합계$|^총계$|^계$/.test(first)) continue;
+      const it = {};
+      for (const k of ['policy', 'unit', 'sub', 'item']) { const v = String(get(row, k) ?? '').trim(); it[k] = v || carry[k] || ''; if (v) carry[k] = v; }
+      it.cost = String(get(row, 'cost') ?? '').trim(); it.name = String(get(row, 'name') ?? '').trim();
+      if (!it.sub && !it.name) continue;
+      it.formula = String(get(row, 'formula') ?? '').trim(); it.amount = Math.round(toNum(get(row, 'amount')));
+      const p = parseFormula(it.formula); if (p) Object.assign(it, p);
+      items.push(it);
+    }
+    if (!items.length) throw new Error('요구서에서 항목을 찾지 못했어요.');
+    return items;
+  }
+  // 작년도 파일 → 비교용 항목. kind: 'req'(작년 본예산 요구서) / 'card'(작년 사업관리카드)
+  function readLastYear(got) {
+    if (got && got.resume) {
+      if (got.resume.mode !== 'bon') throw new Error('추가경정예산 요구서예요. 작년 본예산 요구서나 작년 사업관리카드를 넣어 주세요.');
+      const items = got.resume.data.rows.filter((r) => r.sub || r.name).map((r) => ({
+        policy: r.policy || '', unit: r.unit || '', sub: r.sub || '', item: r.item || '', cost: r.cost || '', name: r.name || '',
+        amount: Math.round(toNum(r.amount)), formula: bonFormula(r), price: toNum(r.price) || '', people: posInt(r.people) || '', peopleUnit: r.peopleUnit || '명', times: posInt(r.times) || '', timesUnit: r.timesUnit || '회',
+      }));
+      return { kind: 'req', items };
+    }
+    let cardErr;
+    try { return { kind: 'card', items: parseCard(got).map((i) => ({ sub: i.sub, item: i.item, cost: i.cost, name: i.name, amount: Math.round(toNum(i.budget)), committed: i.committed })) }; } catch (e) { cardErr = e; }
+    try { return { kind: 'req', items: parseRequestSheet(got) }; } catch (e) {
+      throw new Error('작년 본예산 요구서나 작년 사업관리카드(예산)로 읽지 못했어요. 파일을 확인해 주세요.');
+    }
+  }
+  const keyText = (v) => String(v == null ? '' : v).replace(/\s+/g, '');
+  const itemKey = (r) => [r.sub, r.item, r.cost, r.name].map(keyText).join('|');
+  const groupKey = (r) => [r.sub, r.item, r.cost].map(keyText).join('|');
+  // 올해 줄과 작년 항목을 맞춰요. 1차: 세부사업·세부항목·비목·산출내역이 모두 같은 것.
+  // 2차: 남은 것 중 세부사업·세부항목·비목이 같고 양쪽에 하나씩만 남은 것(산출내역 글자만 바뀐 경우).
+  function compareYears(cur, last) {
+    const match = new Array(cur.length).fill(-1); const used = new Array(last.length).fill(false);
+    const pass = (keyFn, onlySingle) => {
+      const pool = new Map();
+      last.forEach((l, j) => { if (used[j]) return; const k = keyFn(l); if (!pool.has(k)) pool.set(k, []); pool.get(k).push(j); });
+      const want = new Map();
+      cur.forEach((r, i) => { if (match[i] >= 0) return; const k = keyFn(r); if (!want.has(k)) want.set(k, []); want.get(k).push(i); });
+      for (const [k, is] of want) {
+        const js = pool.get(k); if (!js) continue;
+        if (onlySingle && (is.length !== 1 || js.length !== 1)) continue;
+        is.forEach((i, n) => { if (n < js.length) { match[i] = js[n]; used[js[n]] = true; } });
+      }
+    };
+    pass(itemKey, false); pass(groupKey, true);
+    return { match, gone: last.map((_, j) => j).filter((j) => !used[j]) };
+  }
+
+  root.Core = { toNum, won, posInt, parseCard, basisText, product, solve, buildChu, buildBon, addResume, readResume, chuBasis, bonFormula, txt,
+    parseFormula, parseRequestSheet, readLastYear, compareYears };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
