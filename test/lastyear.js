@@ -59,6 +59,14 @@ async function fakeLastReq(file) {
   if (stat.fresh !== 2 || stat.gone !== 1) throw new Error('새 항목 2개·작년에만 1개여야 해요');
   if (!stat.formulas[0].includes('×3명×2회')) throw new Error('작년 인원·횟수가 채워지지 않았어요');
   await p.screenshot({ path: path.join(out, 'lastyear-1.png') });
+  // 금액 칸은 쓰는 동안 쉼표가 바로 붙어요
+  const pr = 'table.bon tbody tr[data-id]:nth-child(6) [data-k=price]';
+  await p.click(pr); await p.locator(pr).pressSequentially('1234567');
+  const typing = await p.inputValue(pr); console.log('typing price →', typing);
+  if (typing !== '1,234,567') throw new Error('쓰는 동안 쉼표가 붙지 않았어요');
+  await p.keyboard.press('Backspace'); await p.keyboard.press('Backspace'); console.log('after 2 backspace →', await p.inputValue(pr));
+  await p.locator(pr).screenshot({ path: path.join(out, 'lastyear-comma.png') });
+  await p.fill(pr, ''); await p.press(pr, 'Enter');
   // 고정 체크: 요구금액 고정 → 인원을 바꾸면 단가가 다시 계산되고 금액은 그대로
   const row1 = 'table.bon tbody tr[data-id]:nth-child(2)';
   await p.check(`${row1} [data-fix=amount]`);

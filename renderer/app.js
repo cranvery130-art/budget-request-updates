@@ -523,6 +523,20 @@
 
   // 글자 칸은 쓰는 즉시, 숫자 칸은 다 쓰고 나갈 때(Enter·Tab) 계산해요
   const NUMK = new Set(['A', 'plus', 'price', 'people', 'times', 'target']);
+  // 금액 칸은 쓰는 동안 바로 세 자리마다 쉼표를 넣어요(커서 위치는 숫자 기준으로 지켜요)
+  const MONEYK = new Set(['A', 'plus', 'price', 'target']);
+  function liveComma(el) {
+    const v = el.value; const caret = el.selectionStart == null ? v.length : el.selectionStart;
+    const digitsBefore = v.slice(0, caret).replace(/[^\d]/g, '').length;
+    const neg = /^\s*-/.test(v) ? '-' : '';
+    const d = v.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+    const out = d ? neg + Number(d).toLocaleString('ko-KR') : neg;
+    if (out === v) return;
+    el.value = out;
+    let pos = neg.length, seen = 0;
+    while (pos < out.length && seen < digitsBefore) { if (/\d/.test(out[pos])) seen++; pos++; }
+    try { el.setSelectionRange(pos, pos); } catch (err) { /* 무시 */ }
+  }
   function onEdit(e) {
     const el = e.target;
     if (el.dataset.m) { S[S.mode].meta[el.dataset.m] = el.value; save(); return; }
@@ -535,6 +549,7 @@
     }
     const k = el.dataset.k; if (!k) return;
     if (k === 'withZero') { S.bon.withZero = el.checked; save(); return; }
+    if (e.type === 'input' && MONEYK.has(k)) liveComma(el);
     if (e.type === 'input' && (NUMK.has(k) || el.tagName === 'SELECT')) return;
     if (e.type === 'change' && !NUMK.has(k) && el.tagName !== 'SELECT' && el.type !== 'checkbox') return;
     const { tr, r } = rowOf(el); if (!r) return;
