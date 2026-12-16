@@ -198,3 +198,4 @@ table.form.bon tbody tr[data-id] input,table.form.bon tbody tr[data-id] select{c
 table.form tbody tr.sel td,table.form tbody tr.sel.band td,table.form tbody tr.sel.is-new td{background:#dfe9f7}
 table.form tbody tr.sel td:first-child{box-shadow:inset 4px 0 0 var(--navy)}
 table.form.bon .adj{white-space:normal}
+.top-btn .ver{opacity:.75;font-size:11.5px;margin-left:2px}
