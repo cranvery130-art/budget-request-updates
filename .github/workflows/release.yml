@@ -1,16 +1,48 @@
-# 새 버전 내기: Actions 탭 → release → [Run workflow] 버튼을 누르거나 v1.2.3 태그를 올리면,
+# 새 버전 내기: package.json의 version을 올린 PR을 main에 머지하면 저절로 시작돼요.
+# (Actions 탭 → release → [Run workflow] 버튼이나 v1.2.3 태그로도 돼요.)
 # 윈도우에서 설치 파일을 만들고 비밀 금고의 열쇠로 서명해서 릴리스로 공개해요.
+# main에 머지했는데 version이 이미 릴리스된 번호면 아무것도 하지 않고 넘어가요(실패 아님).
 # 서명 열쇠는 저장소 Settings → Secrets and variables → Actions의 BUDGET_SIGN_KEY, BUDGET_SIGN_PASS에만 있어요.
 name: release
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*.*.*']
 permissions:
   contents: read
 concurrency: release
 jobs:
+  # 새 버전 번호인지 먼저 가볍게 확인해요. main 머지인데 이미 있는 번호면 여기서 끝나요.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.v.outputs.release }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: v
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "v$V" != "${GITHUB_REF_NAME}" ]; then echo "::error::태그 ${GITHUB_REF_NAME} 와 package.json $V 가 달라요"; exit 1; fi
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+              echo "::notice::v$V 릴리스가 이미 있어서 새 버전을 만들지 않아요. 새 버전을 내려면 package.json의 version을 올려요."
+              echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "::error::v$V 릴리스가 이미 있어요. package.json의 version을 올린 뒤 다시 눌러 주세요."; exit 1
+          fi
+          echo "::notice::v$V 새 버전을 만들어요."
+          echo "release=true" >> "$GITHUB_OUTPUT"
   build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -26,15 +58,11 @@ jobs:
         env:
           BLOCK_WORDS: ${{ vars.BLOCK_WORDS }}
         run: bash scripts/public-check.sh
-      - name: 버전 확인
+      - name: 버전
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          V=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "v$V" != "${GITHUB_REF_NAME}" ]; then echo "::error::태그 ${GITHUB_REF_NAME} 와 package.json $V 가 달라요"; exit 1; fi
-          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "::error::v$V 릴리스가 이미 있어요. package.json의 version을 올린 뒤 다시 눌러 주세요."; exit 1; fi
-          echo "VERSION=$V" >> "$GITHUB_ENV"
+          V: ${{ needs.version.outputs.version }}
+        run: echo "VERSION=$V" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts
       - run: node node_modules/electron/install.js
       - name: 시험
