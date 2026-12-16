@@ -51,6 +51,31 @@ VIAddVersionKey /LANG=${LANG_KOREAN} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_KOREAN} "LegalCopyright" "© 2026 양쌤스튜디오 (yangssaem.com)"
 VIAddVersionKey /LANG=${LANG_KOREAN} "CompanyName" "양쌤스튜디오"
 
+; v1.3.6까지의 설치 파일은 한글이 깨진 이름(예: ì˜ˆì‚° ...)으로 바로가기를 만들었어요.
+; 깨진 이름의 바로가기와 시작 메뉴 폴더만 골라 지워요(이름이 "ì˜ˆì‚°"로 시작하는 것만).
+!macro CleanBrokenNamesFn UN
+Function ${UN}CleanBrokenNames
+  FindFirst $R5 $R6 "$DESKTOP\ì˜ˆì‚°*.lnk"
+  lnkloop:
+    StrCmp $R6 "" lnkdone
+    Delete "$DESKTOP\$R6"
+    FindNext $R5 $R6
+    Goto lnkloop
+  lnkdone:
+  FindClose $R5
+  FindFirst $R5 $R6 "$SMPROGRAMS\ì˜ˆì‚°*"
+  dirloop:
+    StrCmp $R6 "" dirdone
+    RMDir /r "$SMPROGRAMS\$R6"
+    FindNext $R5 $R6
+    Goto dirloop
+  dirdone:
+  FindClose $R5
+FunctionEnd
+!macroend
+!insertmacro CleanBrokenNamesFn ""
+!insertmacro CleanBrokenNamesFn "un."
+
 ; 프로그램 안에서 "업데이트"로 실행하면(/UPDATE) 설치 창을 띄우지 않고(조용히) 지금 설치된 곳에 덮어쓴 뒤 프로그램을 다시 켜요.
 Function .onInit
   StrCpy $IsUpdate "0"
@@ -97,6 +122,7 @@ Section "Install"
   opened:
     FileClose $R3
   closed:
+  Call CleanBrokenNames
   SetOutPath "$INSTDIR"
   File /r "${SRCDIR}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -125,6 +151,7 @@ Section "Uninstall"
     RMDir /r "$INSTDIR"
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
+  Call un.CleanBrokenNames
   DeleteRegKey HKCU "${REGKEY}"
   DeleteRegKey HKCU "Software\BudgetRequest"
   MessageBox MB_OK "프로그램을 지웠어요. 작업 파일은 %APPDATA%\${APPNAME} 폴더에 그대로 남아 있어요. 다시 설치하면 이어서 쓸 수 있어요."
