@@ -59,6 +59,19 @@ async function fakeLastReq(file) {
   if (stat.fresh !== 2 || stat.gone !== 1) throw new Error('새 항목 2개·작년에만 1개여야 해요');
   if (!stat.formulas[0].includes('×3명×2회')) throw new Error('작년 인원·횟수가 채워지지 않았어요');
   await p.screenshot({ path: path.join(out, 'lastyear-1.png') });
+  // 고정 체크: 요구금액 고정 → 인원을 바꾸면 단가가 다시 계산되고 금액은 그대로
+  const row1 = 'table.bon tbody tr[data-id]:nth-child(2)';
+  await p.check(`${row1} [data-fix=amount]`);
+  await p.fill(`${row1} [data-k=people]`, '40'); await p.press(`${row1} [data-k=people]`, 'Enter'); await p.waitForTimeout(150);
+  const f1 = await p.evaluate((s) => ['target', 'price', 'people', 'times'].map((k) => document.querySelector(`${s} [data-k=${k}]`).value).join(' / '), row1);
+  console.log('fix amount, people 40 →', f1);
+  if (!/^1,000,000 \/ 25,000 \/ 40 \/ 1$/.test(f1)) throw new Error('요구금액 고정이 안 지켜졌어요');
+  await p.check(`${row1} [data-fix=price]`);
+  await p.fill(`${row1} [data-k=people]`, '20'); await p.press(`${row1} [data-k=people]`, 'Enter'); await p.waitForTimeout(150);
+  const f2 = await p.evaluate((s) => ['target', 'price', 'people', 'times'].map((k) => document.querySelector(`${s} [data-k=${k}]`).value).join(' / '), row1);
+  console.log('fix amount+price, people 20 →', f2);
+  if (!/^1,000,000 \/ 25,000 \/ 20 \/ 2$/.test(f2)) throw new Error('횟수가 계산되지 않았어요');
+  await p.locator(row1).screenshot({ path: path.join(out, 'lastyear-0-fix.png') });
   await p.click('[data-act=toggleNote]'); await p.waitForTimeout(250);
   await p.screenshot({ path: path.join(out, 'lastyear-2-note.png') });
   await p.click('[data-act=toggleNote]');
