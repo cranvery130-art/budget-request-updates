@@ -64,12 +64,16 @@
     if (!price) return '';
     const parts = [`${won(price)}원`];
     if (people) parts.push(`${people}${p.peopleUnit || '명'}`);
+    for (const x of extras(p)) parts.push(`${x.n}${x.u || ''}`);
     if (times) parts.push(`${times}${p.timesUnit || '회'}`);
     return `${parts.join('×')}=${won(product(p))}원`;
   }
+  // [+]로 더한 곱하기 칸(예: 12월, 3일). 숫자가 있는 것만 계산에 들어가요.
+  function extras(p) { return (Array.isArray(p.extra) ? p.extra : []).map((x) => ({ n: posInt(x && x.n), u: (x && x.u) || '' })).filter((x) => x.n); }
+  const extraMul = (p) => extras(p).reduce((a, x) => a * x.n, 1);
   function product(p) {
     const price = toNum(p.price); if (!price) return 0;
-    return Math.round(price * (posInt(p.people) || 1) * (posInt(p.times) || 1));
+    return Math.round(price * (posInt(p.people) || 1) * extraMul(p) * (posInt(p.times) || 1));
   }
   // 요구금액을 인원×횟수로 나눠 단가를 구해요. 안 나눠떨어지면 단가를 원 단위로 올리고
   // 요구금액을 산출식 결과로 맞춰요(세출 절상, 식과 금액이 늘 같게).
@@ -91,14 +95,14 @@
   function bonRecalc(r, k) {
     const fx = r.fix || {};
     const free = (f) => f !== k && !fx[f];
-    const A = Math.round(toNum(r.amount)), P = toNum(r.price), N = posInt(r.people), T = posInt(r.times);
+    const A = Math.round(toNum(r.amount)), P = toNum(r.price), N = posInt(r.people), T = posInt(r.times), E = extraMul(r);
     r.adjNote = '';
     let order;
     if (k === 'amount') order = ['price', 'times', 'people'];
     else if (k === 'price') order = ['amount', 'times', 'people'];
     else {
       order = !P || r.lock !== 'price' ? ['price', 'amount'] : ['amount', 'price'];
-      order.push(k === 'people' ? 'times' : 'people');
+      if (k === 'extra') order.push('times', 'people'); else order.push(k === 'people' ? 'times' : 'people');
     }
     const t = order.find(free);
     const settle = (prod, what) => {
@@ -108,9 +112,9 @@
     };
     if (t === 'amount') { if (P) { r.amount = product(r); r.target = r.amount; } }
     else if (t === 'price') {
-      if (A > 0 && (N || T)) { const n = (N || 1) * (T || 1); r.price = Math.ceil(A / n); settle(r.price * n, '단가'); } else r.price = '';
+      if (A > 0 && (N || T || E > 1)) { const n = (N || 1) * (T || 1) * E; r.price = Math.ceil(A / n); settle(r.price * n, '단가'); } else r.price = '';
     } else if (t === 'people' || t === 'times') {
-      const other = t === 'people' ? (T || 1) : (N || 1);
+      const other = (t === 'people' ? (T || 1) : (N || 1)) * E;
       if (A > 0 && P > 0) { const v = Math.max(1, Math.ceil(A / (P * other))); r[t] = v; settle(Math.round(P * v * other), t === 'people' ? '인원' : '횟수'); }
     } else if (P) {
       const prod = product(r); if (prod !== A) r.adjNote = `산출식 결과 ${won(prod)}원이 요구금액과 달라요`;
@@ -313,12 +317,13 @@
   // 이 프로그램이 쓰는 산출식(25,000원×2명×12월=600,000원)을 단가·인원·횟수로 다시 나눠요. 못 나누면 null.
   function parseFormula(s) {
     const t = String(s == null ? '' : s).replace(/\s/g, '');
-    const m = t.match(/^([\d,]+)원((?:[×xX*]\d+[^\d×xX*=]*){0,2})=([\d,]+)원?$/);
+    const m = t.match(/^([\d,]+)원((?:[×xX*]\d+[^\d×xX*=]*){0,5})=([\d,]+)원?$/);
     if (!m) return null;
     const price = toNum(m[1]);
     const f = [...m[2].matchAll(/[×xX*](\d+)([^\d×xX*=]*)/g)].map((x) => ({ n: Number(x[1]), u: x[2] }));
     const p = { price, people: '', peopleUnit: '명', times: '', timesUnit: '회' };
-    if (f.length === 2) { p.people = f[0].n; p.peopleUnit = f[0].u || '명'; p.times = f[1].n; p.timesUnit = f[1].u || '회'; }
+    if (f.length >= 3) { p.people = f[0].n; p.peopleUnit = f[0].u || '명'; p.times = f[f.length - 1].n; p.timesUnit = f[f.length - 1].u || '회'; p.extra = f.slice(1, -1).map((x) => ({ n: x.n, u: x.u })); }
+    else if (f.length === 2) { p.people = f[0].n; p.peopleUnit = f[0].u || '명'; p.times = f[1].n; p.timesUnit = f[1].u || '회'; }
     else if (f.length === 1) { if (TIMES_LIKE.test(f[0].u)) { p.times = f[0].n; p.timesUnit = f[0].u; } else { p.people = f[0].n; p.peopleUnit = f[0].u || '명'; } }
     if (product(p) !== Math.round(toNum(m[3]))) return null;
     return p;
@@ -360,7 +365,7 @@
       if (got.resume.mode !== 'bon') throw new Error('추가경정예산 요구서예요. 작년 본예산 요구서나 작년 사업관리카드를 넣어 주세요.');
       const items = got.resume.data.rows.filter((r) => r.sub || r.name).map((r) => ({
         policy: r.policy || '', unit: r.unit || '', sub: r.sub || '', item: r.item || '', cost: r.cost || '', name: r.name || '',
-        amount: Math.round(toNum(r.amount)), formula: bonFormula(r), price: toNum(r.price) || '', people: posInt(r.people) || '', peopleUnit: r.peopleUnit || '명', times: posInt(r.times) || '', timesUnit: r.timesUnit || '회',
+        amount: Math.round(toNum(r.amount)), formula: bonFormula(r), price: toNum(r.price) || '', people: posInt(r.people) || '', peopleUnit: r.peopleUnit || '명', times: posInt(r.times) || '', timesUnit: r.timesUnit || '회', extra: extras(r),
       }));
       return { kind: 'req', items };
     }
