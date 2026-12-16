@@ -52,7 +52,7 @@ jobs:
           done
           [ -n "$MAKENSIS" ] || { echo "::error::makensis를 찾지 못했어요"; exit 1; }
           echo "makensis: $MAKENSIS"
-          cd build && "$MAKENSIS" -V2 -DVERSION="$VERSION" installer.nsi
+          cd build && "$MAKENSIS" -V2 -INPUTCHARSET UTF8 -DVERSION="$VERSION" installer.nsi
       - name: 확인값 만들기
         shell: bash
         run: cd dist && sha256sum "BudgetRequest-Setup-$VERSION.exe" | sed 's/ \*/  /' > SHA256SUMS.txt && cat SHA256SUMS.txt
