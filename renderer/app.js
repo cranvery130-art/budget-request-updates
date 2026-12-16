@@ -225,12 +225,12 @@
       <input class="s" data-k="times" placeholder="횟수" value="${esc(r.times || '')}" inputmode="numeric">${unitSel(TIMES_UNITS, r.timesUnit, 'timesUnit')}
     </div>`;
 
-  // 사업·항목이 바뀌는 곳에 굵은 줄을 긋고, 세부사업마다 바탕색을 번갈아 칠해요
+  // 사업·항목이 바뀌는 곳에 굵은 줄을 긋고, 세부항목명이 바뀔 때마다 바탕색을 번갈아 칠해요
   let band = 0;
   function grpClass(r, prev) {
     const newSub = !prev || prev.sub !== r.sub;
     const newItem = newSub || prev.item !== r.item;
-    if (!prev) band = 0; else if (newSub) band++;
+    if (!prev) band = 0; else if (newItem) band++;
     return [newSub && prev ? 'g-sub' : '', !newSub && newItem ? 'g-item' : '', band % 2 ? 'band' : ''].join(' ');
   }
 
