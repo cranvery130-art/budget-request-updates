@@ -9,6 +9,25 @@ const C = require('../renderer/core.js');
   assert.deepStrictEqual(C.solve(300000, 20, 2), { price: 7500, amount: 300000, adjusted: false });
   assert.strictEqual(C.basisText({ price: 25000, people: 2, times: 12, timesUnit: '월' }), '25,000원×2명×12월=600,000원');
   assert.strictEqual(C.txt('=1+1'), "'=1+1");
+  // 작년도 비교
+  assert.deepStrictEqual(C.parseFormula('25,000원×2명×12월=600,000원'), { price: 25000, people: 2, peopleUnit: '명', times: 12, timesUnit: '월' });
+  assert.deepStrictEqual(C.parseFormula('9,000원×30명=270,000원'), { price: 9000, people: 30, peopleUnit: '명', times: '', timesUnit: '회' });
+  assert.strictEqual(C.parseFormula('9,000원×30명=999원'), null);
+  assert.strictEqual(C.parseFormula('사업취소'), null);
+  const cur = [{ sub: '체험활동', item: '현장체험학습', cost: '교육운영비', name: '차량 임차' }, { sub: '체험활동', item: '현장체험학습', cost: '교육운영비', name: '여행자 보험' },
+    { sub: '교과활동지원', item: '교수학습지원', cost: '교육운영비', name: '수업 물품 구입(2027)' }, { sub: '새사업', item: '새항목', cost: '교육운영비', name: '새 물품' }];
+  const last = [{ sub: '교과활동지원', item: '교수학습지원', cost: '교육운영비', name: '수업 물품 구입' }, { sub: '체험활동', item: '현장체험학습', cost: '교육운영비', name: '차량임차' },
+    { sub: '체험활동', item: '현장체험학습', cost: '여비', name: '출장 여비' }];
+  const cmp = C.compareYears(cur, last);
+  assert.deepStrictEqual(cmp.match, [1, -1, 0, -1]); assert.deepStrictEqual(cmp.gone, [2]);
+  const sheet = [['제목'], [], ['정책사업', '단위사업', '세부사업명', '세부항목명', '원가통계비목명', '산출내역', '산출식', '요구금액', '사업담당자'],
+    ['', '', '체험활동', '현장체험학습', '교육운영비', '차량 임차', '500,000원×6대=3,000,000원', 3000000, '홍길동'],
+    ['', '', '', '', '교육운영비', '여행자 보험', '', 200000, ''], ['합   계', '', '', '', '', '', '', 3200000, '']];
+  const req = C.parseRequestSheet(sheet);
+  assert.strictEqual(req.length, 2); assert.strictEqual(req[1].sub, '체험활동'); assert.strictEqual(req[0].people, 6); assert.strictEqual(req[0].price, 500000);
+  assert.strictEqual(C.readLastYear(sheet).kind, 'req');
+  assert.throws(() => C.readLastYear({ resume: { mode: 'chu', data: { rows: [] } } }), /추가경정/);
+  assert.throws(() => C.readLastYear([['아무것도'], ['없음']]), /읽지 못했어요/);
   const card = process.argv[2];
   if (card) {
     const items = C.parseCard(X.readXls(fs.readFileSync(card)).rows);
@@ -27,6 +46,9 @@ const C = require('../renderer/core.js');
     const rs = C.readResume(back2);
     assert.strictEqual(rs.mode, 'bon'); assert.strictEqual(rs.data.rows.length, 3); assert.strictEqual(rs.data.savedAt, '2026-12-14T04:00:00Z');
     assert.strictEqual(back2.getWorksheet('_이어하기').state, 'veryHidden');
+    assert.strictEqual(C.readLastYear({ resume: rs }).kind, 'req'); assert.strictEqual(C.readLastYear({ resume: rs }).items.length, 3);
+    const lc = C.readLastYear(X.readXls(fs.readFileSync(card)).rows); assert.strictEqual(lc.kind, 'card'); assert.strictEqual(lc.items.length, items.length);
+    const self = C.compareYears(items, lc.items); assert.ok(self.match.every((j) => j >= 0)); assert.strictEqual(self.gone.length, 0);
     // 아주 긴 작업도 여러 칸으로 나눠 저장·복원
     const big = new ExcelJS.Workbook(); big.addWorksheet('a');
     C.addResume(big, 'chu', { rows: Array.from({ length: 2000 }, (_, i) => ({ name: '항목' + i, note: 'x'.repeat(50) })) });

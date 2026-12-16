@@ -95,6 +95,7 @@
       D.view = 'nz';
     } else {
       D.rows = items.filter((it) => D.withZero || it.budget || it.committed).map((it) => bonRowFrom(it));
+      if (D.last) applyLast(D, true);
     }
     D.source = { name: file.name, at: Date.now(), fileTime: file.lastModified || null, count: items.length };
     save(); render();
@@ -114,6 +115,87 @@
     return { id: newId(), policy: '', unit: '', sub: it.sub || '', item: it.item || '', cost: it.cost || '', name: it.name || '',
       target: it.budget || 0, amount: it.budget || 0, price: '', people: '', peopleUnit: '명', times: '', timesUnit: '회', formula: '', formulaAuto: true,
       owner: '', ref: it.budget != null ? { budget: it.budget, committed: it.committed } : null };
+  }
+
+  // ------------------------------------------------------------ 작년도 파일(본예산, 선택)
+  async function loadLast(file) {
+    const D = S.bon; let got, res;
+    try { got = await readRows(file); res = C.readLastYear(got); } catch (e) { toast(e.message, true); return; }
+    D.last = { name: file.name, kind: res.kind, at: Date.now(), fileTime: file.lastModified || null, items: res.items };
+    const n = applyLast(D, true); save(); render();
+    toast(`작년도 ${res.kind === 'req' ? '본예산 요구서' : '사업관리카드'} ${file.name}에서 ${res.items.length}개 항목을 읽었어요.` + (D.rows.length ? ` 같은 항목 ${n.same}개, 새 항목 ${n.fresh}개, 작년에만 ${n.gone}개예요.` : ' 올해 사업관리카드를 넣으면 비교해요.'));
+  }
+  // 올해 줄과 작년 항목을 맞춰 표시하고, prefill이면 작년 요구서의 정책·단위사업·인원·횟수를 빈 칸에 채워요.
+  function applyLast(D, prefill) {
+    const L = D.last; const cur = D.rows.filter((r) => !r.revived);
+    D.rows.forEach((r) => { if (!r.revived) { delete r.isNew; delete r.lastRef; } });
+    D.gone = [];
+    if (!L) return { same: 0, fresh: 0, gone: 0 };
+    if (!D.rows.length) return { same: 0, fresh: 0, gone: L.items.length };
+    const revivedKeys = new Set(D.rows.filter((r) => r.revived).map((r) => r.revived));
+    const { match, gone } = C.compareYears(cur, L.items);
+    cur.forEach((r, i) => {
+      const j = match[i];
+      if (j < 0) { r.isNew = true; return; }
+      const l = L.items[j];
+      r.lastRef = { amount: l.amount, kind: L.kind, formula: l.formula || '' };
+      if (!prefill || L.kind !== 'req') return;
+      if (!r.policy && l.policy) r.policy = l.policy;
+      if (!r.unit && l.unit) r.unit = l.unit;
+      if (toNum(r.price) || r.people || r.times) return;
+      if (l.people || l.times) {
+        r.people = l.people || ''; r.peopleUnit = l.peopleUnit || '명'; r.times = l.times || ''; r.timesUnit = l.timesUnit || '회';
+        bonApply(r, 'people', r.people);
+      } else if (l.formula && Math.round(toNum(l.amount)) === Math.round(toNum(r.amount)) && !r.formula) { r.formula = l.formula; r.formulaAuto = false; }
+    });
+    D.gone = gone.filter((j) => !revivedKeys.has(String(j))).map((j) => j);
+    return { same: match.filter((j) => j >= 0).length, fresh: cur.filter((r) => r.isNew).length, gone: D.gone.length };
+  }
+  function revive(D, j) {
+    const l = D.last && D.last.items[j]; if (!l) return;
+    const r = bonRowFrom({ sub: l.sub, item: l.item, cost: l.cost, name: l.name, budget: null });
+    r.ref = null; r.policy = l.policy || ''; r.unit = l.unit || ''; r.target = l.amount || 0; r.amount = l.amount || 0;
+    r.revived = String(j); r.lastRef = { amount: l.amount, kind: D.last.kind, formula: l.formula || '' };
+    if (l.price) { Object.assign(r, { price: l.price, people: l.people || '', peopleUnit: l.peopleUnit || '명', times: l.times || '', timesUnit: l.timesUnit || '회' }); bonApply(r, 'price', r.price); }
+    else if (l.formula) { r.formula = l.formula; r.formulaAuto = false; }
+    let at = -1; D.rows.forEach((x, i) => { if (C.txt(x.sub) === C.txt(l.sub)) at = i; });
+    D.rows.splice(at >= 0 ? at + 1 : D.rows.length, 0, r);
+    D.gone = D.gone.filter((x) => x !== j);
+    return r;
+  }
+  let lastNoteOpen = false;
+  const LAST_NOTE = `<ul>
+      <li><b>넣을 수 있는 파일은 두 가지예요.</b> 둘 중 하나만 넣어요.
+        <ol><li><b>작년에 낸 본예산 요구서(엑셀)</b>: 같은 항목에 작년 요구금액을 보여 주고, 빈 칸에 작년 정책·단위사업과 인원·횟수를 채워요. 이 프로그램으로 내보낸 파일이 가장 정확하고, 학교 서식으로 쓴 요구서도 읽어요.</li>
+        <li><b>작년 사업관리카드(예산)</b>: 작년 예산현액만 비교용으로 보여 줘요. 산출식은 카드에 없어서 채우지 않아요.</li></ol></li>
+      <li><b>요구금액 시작값은 그대로 올해 예산현액</b>이에요. 작년 인원·횟수를 넣으면 단가만 다시 계산돼요.</li>
+      <li>세부사업·세부항목·비목·산출내역이 모두 같으면 같은 항목으로 봐요. 산출내역 글자만 바뀌어 하나씩 남은 것도 같은 항목으로 맞춰요.</li>
+      <li><span class="tag new">새 항목</span> 올해 카드에만 있는 항목이에요. <span class="tag gone">작년에만</span> 작년에만 있던 항목은 표 아래에 모이고 내보내기에 들어가지 않아요. 필요하면 [다시 넣기]를 눌러요.</li>
+      <li>작년 파일은 읽기만 하고 바꾸지 않아요. 비교는 이 PC 안에서만 해요.</li>
+    </ul>`;
+  function lastBarHtml(D) {
+    const L = D.last;
+    const btn = `<button class="notebtn ${lastNoteOpen ? 'on' : ''}" data-act="toggleNote" aria-expanded="${lastNoteOpen}">참고사항 <span>${lastNoteOpen ? '접기 ▴' : '펼치기 ▾'}</span></button>`;
+    const note = `<div class="lastnote" ${lastNoteOpen ? '' : 'hidden'}>${LAST_NOTE}</div>`;
+    if (!L) {
+      return `<div class="lastbar" data-drop-last><div class="lastrow"><span class="lt">작년도 파일</span><span class="opt-tag">선택</span>${btn}
+        <span class="muted">작년 본예산 요구서 또는 작년 사업관리카드를 넣으면 작년 금액과 비교하고 새 항목·사라진 항목을 표시해요.</span>
+        <span class="sp"></span><button class="btn sm" data-act="pickLast">작년도 파일 넣기</button></div>${note}</div>`;
+    }
+    const fresh = D.rows.filter((r) => r.isNew).length; const gone = (D.gone || []).length;
+    const same = D.rows.filter((r) => r.lastRef && !r.revived).length;
+    return `<div class="lastbar on" data-drop-last><div class="lastrow"><span class="lt">작년도 파일</span><span class="opt-tag">선택</span>${btn}
+      <b>${esc(L.name)}</b><span class="muted">(${L.kind === 'req' ? '작년 본예산 요구서' : '작년 사업관리카드'} · ${L.items.length}개 항목${L.fileTime ? ` · 파일 날짜 ${esc(when(L.fileTime))}` : ''})</span>
+      ${D.rows.length ? `<span>같은 항목 ${same}</span><span class="tag new">새 항목 ${fresh}</span><span class="tag gone">작년에만 ${gone}</span>` : '<span class="muted">올해 사업관리카드를 넣으면 비교해요.</span>'}
+      <span class="sp"></span><button class="btn sm" data-act="pickLast">다른 작년도 파일</button><button class="btn sm" data-act="clearLast">작년도 파일 빼기</button></div>${note}</div>`;
+  }
+  function goneHtml(D) {
+    const g = D.gone || []; if (!D.last || !g.length || !D.rows.length) return '';
+    const lab = D.last.kind === 'req' ? '작년 요구금액' : '작년 예산현액';
+    return `<div class="gonebox"><h3>작년에만 있던 항목 <span class="tag gone">${g.length}개</span> <span class="muted">올해 카드에 없어요. 내보내기에 들어가지 않아요.</span></h3>
+      <table class="form gone"><thead><tr><th>세부사업명</th><th>세부항목명</th><th>원가통계비목명</th><th>산출내역</th><th>작년 산출식</th><th>${lab}</th><th></th></tr></thead><tbody>
+      ${g.map((j) => { const l = D.last.items[j]; return `<tr data-gone="${j}"><td>${esc(l.sub)}</td><td>${esc(l.item)}</td><td>${esc(l.cost)}</td><td>${esc(l.name)}</td><td>${esc(l.formula || '')}</td><td class="num">${won(l.amount)}</td><td class="c"><button class="btn sm" data-act="revive">다시 넣기</button></td></tr>`; }).join('')}
+      </tbody></table></div>`;
   }
 
   // ------------------------------------------------------------ 공통 화면 조각
@@ -286,20 +368,47 @@
     const rows = S.bon.rows; const tot = rows.reduce((a, r) => a + Math.round(toNum(r.amount)), 0);
     const ref = rows.reduce((a, r) => a + (r.ref ? toNum(r.ref.budget) : 0), 0);
     const noFormula = rows.filter((r) => toNum(r.amount) && !C.bonFormula(r)).length;
-    return `<div>줄 수<b>${rows.length}</b></div><div>요구금액 합계<b>${won(tot)}</b></div><div>올해 예산현액 합계<b>${won(ref)}</b></div><div>산출식 빈 줄<b class="${noFormula ? 'down' : ''}">${noFormula}</b></div>`;
+    return `<div>줄 수<b>${rows.length}</b></div><div>요구금액 합계<b>${won(tot)}</b></div><div>올해 예산현액 합계<b>${won(ref)}</b></div><div>산출식 빈 줄<b class="${noFormula ? 'down' : ''}">${noFormula}</b></div>${S.bon.last ? `<div>새 항목<b class="newc">${rows.filter((r) => r.isNew).length}</b></div><div>작년에만<b>${(S.bon.gone || []).length}</b></div>` : ''}`;
   }
   function bonRowHtml(r, i, all) {
     const auto = r.formulaAuto !== false && toNum(r.price);
-    const inp = (k, ph) => `<input class="t" data-k="${k}" value="${esc(r[k])}" placeholder="${ph || ''}">`;
-    return `<tr data-id="${r.id}" class="${grpClass(r, all[i - 1])}">
-      <td>${inp('policy')}</td><td>${inp('unit')}</td><td>${inp('sub')}</td><td>${inp('item')}</td><td>${inp('cost')}</td><td>${inp('name')}</td>
+    const inp = (k, ph) => `<input class="t" size="4" data-k="${k}" value="${esc(r[k])}" placeholder="${ph || ''}">`;
+    const L = r.lastRef;
+    const tag = r.isNew ? '<span class="tag new">새 항목</span>' : r.revived ? '<span class="tag gone">작년에서 다시 넣음</span>' : '';
+    return `<tr data-id="${r.id}" class="${grpClass(r, all[i - 1])}${r.isNew ? ' is-new' : ''}${r.revived ? ' is-revived' : ''}${sel.has(r.id) ? ' sel' : ''}">
+      <td class="c pick"><input type="checkbox" data-sel ${sel.has(r.id) ? 'checked' : ''} title="여러 줄을 골라 한꺼번에 지울 수 있어요"></td>
+      <td>${inp('policy')}</td><td>${inp('unit')}</td><td>${inp('sub')}</td><td>${inp('item')}</td><td>${inp('cost')}</td><td>${inp('name')}${tag}</td>
       <td>${calcHtml(r, false)}<div class="btxt"><input data-k="formula" value="${esc(C.bonFormula(r))}" placeholder="인원·횟수를 넣으면 자동으로 써져요"><span class="auto" data-out="auto">${auto ? '자동' : ''}</span></div></td>
       <td class="num"><input class="amt" data-k="target" value="${won(r.amount)}" inputmode="numeric">
         <span class="adj" data-out="adj">${esc(r.adjNote || '')}</span>
-        ${r.ref ? `<span class="hint">올해 ${won(r.ref.budget)} · 집행 ${won(r.ref.committed)}</span>` : ''}</td>
-      <td>${inp('owner', S.bon.meta.owner)}</td>
+        ${r.ref ? `<span class="hint">올해 ${won(r.ref.budget)} · 집행 ${won(r.ref.committed)}</span>` : ''}
+        ${L ? `<span class="hint last" title="${esc(L.formula || '')}">작년 ${L.kind === 'req' ? '요구' : '예산'} ${won(L.amount)}</span>` : ''}</td>
+      <td>${inp('owner', S.bon.meta.owner || '예: 홍길동')}</td>
       <td class="rowact"><button class="btn sm" data-act="addBelow" title="아래에 같은 사업으로 줄 추가">＋</button><button class="btn sm" data-act="del" title="이 줄 삭제">－</button></td>
     </tr>`;
+  }
+  // 여러 줄 고르기: 줄의 빈 곳이나 맨 앞 체크칸을 누르면 골라지고, Shift를 누르고 누르면 사이 줄이 한꺼번에 골라져요.
+  const sel = new Set(); let selAnchor = null;
+  function selBarHtml() {
+    const n = S.bon.rows.filter((r) => sel.has(r.id)).length;
+    return `<span class="muted">줄의 빈 곳을 눌러 여러 줄을 골라요(Shift: 사이 모두)</span>
+      <span class="seln ${n ? 'on' : ''}">고른 줄 <b>${n}</b></span>
+      <button class="btn sm danger" data-act="delSel" ${n ? '' : 'disabled'}>고른 줄 삭제</button><button class="btn sm" data-act="clearSel" ${n ? '' : 'disabled'}>고르기 풀기</button>`;
+  }
+  function paintSel() {
+    document.querySelectorAll('table.bon tr[data-id]').forEach((tr) => { const on = sel.has(tr.dataset.id); tr.classList.toggle('sel', on); const c = tr.querySelector('[data-sel]'); if (c) c.checked = on; });
+    const all = $('[data-selall]'); const n = S.bon.rows.filter((r) => sel.has(r.id)).length;
+    if (all) { all.checked = n > 0 && n === S.bon.rows.length; all.indeterminate = n > 0 && n < S.bon.rows.length; }
+    const bar = $('#selbar'); if (bar) bar.innerHTML = selBarHtml();
+  }
+  function toggleSel(id, shift) {
+    const rows = S.bon.rows;
+    if (shift && selAnchor && rows.some((r) => r.id === selAnchor)) {
+      const a = rows.findIndex((r) => r.id === selAnchor), b = rows.findIndex((r) => r.id === id);
+      const on = !sel.has(id) || sel.has(selAnchor);
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) on ? sel.add(rows[i].id) : sel.delete(rows[i].id);
+    } else { sel.has(id) ? sel.delete(id) : sel.add(id); }
+    selAnchor = id; paintSel();
   }
   function renderBon() {
     const D = S.bon; const m = D.meta;
@@ -308,26 +417,29 @@
       <div class="head-act"><button class="btn" data-act="reset" ${D.rows.length ? '' : 'disabled'}>새로 시작</button><button class="btn" data-act="pick">사업관리카드 불러오기</button><button class="btn primary" data-act="export" ${D.rows.length ? '' : 'disabled'}>엑셀로 내보내기</button></div></div>
     <details class="how" ${D.rows.length ? '' : 'open'}><summary>사용법</summary><ol>
       <li>사업관리카드(예산) 엑셀을 끌어다 놓거나 [파일 고르기]로 넣어요. 올해 예산이 있는 항목이 들어가요.</li>
-      <li>필요 없는 줄은 [－], 더할 줄은 [＋](바로 아래에 같은 사업으로) 또는 맨 아래 [빈 줄 추가]를 눌러요.</li>
+      <li>(선택) <b>작년도 파일</b> 칸에 작년 본예산 요구서나 작년 사업관리카드를 넣으면 작년 금액·산출식이 반영되고 새 항목·작년에만 있던 항목이 표시돼요. 자세한 건 그 옆 [참고사항]을 눌러 봐요.</li>
+      <li>필요 없는 줄은 [－], 더할 줄은 [＋](바로 아래에 같은 사업으로) 또는 맨 아래 [빈 줄 추가]를 눌러요. 여러 줄은 줄의 빈 곳(또는 맨 앞 체크칸)을 눌러 고르고 [고른 줄 삭제]로 한꺼번에 지워요. Shift를 누르고 누르면 사이 줄이 모두 골라져요.</li>
       <li><b>요구금액</b>을 적고 <b>인원·횟수(개수)</b>를 넣으면 단가가 저절로 계산돼요. 딱 나눠떨어지지 않으면 단가를 원 단위로 올리고 요구금액을 산출식 결과로 맞춰요(주황 글씨로 알려 줘요).</li>
       <li>단가를 직접 적으면 단가×인원×횟수가 요구금액이 돼요.</li>
       <li>사업담당자·제출 기한을 채우고 [엑셀로 내보내기]를 눌러요.</li>
       <li>중간에 멈춰도 돼요. 내보낸 엑셀을 나중에 다시 넣으면 하던 작업이 이어서 열려요. 자세한 건 위쪽 [가이드]를 눌러 봐요.</li>
     </ol></details>
     ${dropHtml(D, 'bon')}
+    ${lastBarHtml(D)}
     ${D.rows.length || D.source ? `
     <div class="meta">
       <label class="w2">제목<input data-m="title" value="${esc(m.title)}"></label>
-      <label>사업담당자<input data-m="owner" value="${esc(m.owner)}" placeholder="이름"></label>
+      <label>사업담당자<input data-m="owner" value="${esc(m.owner)}" placeholder="예: 홍길동"></label>
       <label>제출 기한<input data-m="deadline" value="${esc(m.deadline)}" placeholder="예: 2026.12.21.(월)"></label>
       <label class="w4">안내 줄(서식 위쪽 ** 줄)<input data-m="extra" value="${esc(m.extra)}"></label>
     </div>
-    <div class="toolbar"><div class="sum" id="sum">${bonSumHtml()}</div></div>
+    <div class="toolbar"><div class="selbar" id="selbar">${selBarHtml()}</div><div class="sum" id="sum">${bonSumHtml()}</div></div>
     <div class="sheet"><table class="form bon">
-      <colgroup><col style="width:6%"><col style="width:6%"><col style="width:10%"><col style="width:9%"><col style="width:8%"><col style="width:10%"><col><col style="width:140px"><col style="width:6%"><col style="width:64px"></colgroup>
-      <thead><tr><th>정책사업</th><th>단위사업</th><th class="pink">세부사업명</th><th>세부항목명</th><th>원가통계비목명</th><th>산출내역</th><th>산출식 (단가×인원×횟수)</th><th>요구금액</th><th>사업담당자</th><th></th></tr></thead>
+      <colgroup><col style="width:28px"><col style="width:4.5%"><col style="width:4.5%"><col style="width:9.5%"><col style="width:8.5%"><col style="width:7.5%"><col style="width:9.5%"><col><col style="width:140px"><col style="width:6%"><col style="width:64px"></colgroup>
+      <thead><tr><th class="pick"><input type="checkbox" data-selall title="모두 고르기"></th><th>정책사업</th><th>단위사업</th><th class="pink">세부사업명</th><th>세부항목명</th><th>원가통계비목명</th><th>산출내역</th><th>산출식 (단가×인원×횟수)</th><th>요구금액</th><th>사업담당자</th><th></th></tr></thead>
       <tbody>${D.rows.map(bonRowHtml).join('')}</tbody>
     </table><div class="addbar"><button class="btn sm" data-act="addEnd">＋ 맨 아래에 빈 줄 추가</button></div></div>
+    ${goneHtml(D)}
     <p class="foot">정책사업·단위사업은 서식 안내대로 비워 둬도 돼요. 사업담당자 칸을 비우면 위의 사업담당자 이름이 들어가요.</p>` : ''}`;
   }
   function bonNote(m) {
@@ -340,6 +452,7 @@
   // ------------------------------------------------------------ 그리기·이벤트
   const PRIVACY = `<p class="foot">작업 내용은 이 PC의 사용자 폴더(%APPDATA%\\예산 요구서 작성 프로그램\\작업)에만 자동 저장되고 인터넷으로 보내지 않아요(인터넷은 새 버전 확인에만 써요). 지우려면 [새로 시작]을 눌러요. 내보낸 엑셀에는 담당자 이름이 들어가니 학교 보관 규칙대로 관리해 주세요.</p>`;
   function render() {
+    if (sel.size) { const ids = new Set(S.bon.rows.map((r) => r.id)); [...sel].forEach((id) => { if (!ids.has(id)) sel.delete(id); }); }
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === S.mode));
     $('#main').innerHTML = (S.mode === 'chu' ? renderChu() : renderBon()) + PRIVACY;
     const sum = $('#sum'); if (sum && S.mode === 'chu') sum.innerHTML = chuSumHtml();
@@ -351,9 +464,38 @@
     if (tab) { S.mode = tab.dataset.mode; save(); render(); return; }
     const seg = e.target.closest('[data-seg] button');
     if (seg) { S.chu.view = seg.dataset.v; save(); render(); return; }
+    if (S.mode === 'bon') {
+      const t = e.target;
+      if (t.matches('[data-selall]')) { if (t.checked) S.bon.rows.forEach((r) => sel.add(r.id)); else sel.clear(); paintSel(); return; }
+      if (t.matches('[data-sel]')) { const id = t.closest('tr').dataset.id; toggleSel(id, e.shiftKey); return; }
+      const tr = t.closest('table.bon tbody tr[data-id]');
+      if (tr && !t.closest('input,select,button,textarea,label')) { toggleSel(tr.dataset.id, e.shiftKey); return; }
+    }
     const b = e.target.closest('[data-act]'); if (!b) return;
     const act = b.dataset.act; const D = S[S.mode];
     if (act === 'pick') { $('#filePick').value = ''; $('#filePick').click(); return; }
+    if (act === 'toggleNote') {
+      lastNoteOpen = !lastNoteOpen; const n = $('.lastnote'); if (n) n.hidden = !lastNoteOpen;
+      b.classList.toggle('on', lastNoteOpen); b.setAttribute('aria-expanded', lastNoteOpen); b.querySelector('span').textContent = lastNoteOpen ? '접기 ▴' : '펼치기 ▾'; return;
+    }
+    if (act === 'clearSel') { sel.clear(); paintSel(); return; }
+    if (act === 'delSel') {
+      const pick = S.bon.rows.filter((r) => sel.has(r.id)); if (!pick.length) return;
+      if (!confirm(`고른 ${pick.length}줄을 지울까요?\n(지운 줄은 되돌릴 수 없어요. 작년에서 다시 넣은 줄은 '작년에만' 목록으로 돌아가요.)`)) return;
+      const back = pick.filter((r) => r.revived && S.bon.last).map((r) => Number(r.revived));
+      S.bon.rows = S.bon.rows.filter((r) => !sel.has(r.id));
+      if (back.length) S.bon.gone = [...(S.bon.gone || []), ...back].sort((a, b) => a - b);
+      sel.clear(); save(); render(); toast(`${pick.length}줄을 지웠어요.`); return;
+    }
+    if (act === 'pickLast') { $('#lastPick').value = ''; $('#lastPick').click(); return; }
+    if (act === 'clearLast') {
+      if (!confirm('작년도 파일 비교를 뺄까요?\n(이미 채운 산출식·정책·단위사업과 다시 넣은 줄은 그대로 남아요.)')) return;
+      S.bon.last = null; applyLast(S.bon, false); save(); render(); toast('작년도 파일 비교를 뺐어요.'); return;
+    }
+    if (act === 'revive') {
+      const j = Number(b.closest('[data-gone]').dataset.gone); const r = revive(S.bon, j);
+      save(); render(); if (r) { focusRow(r.id); toast(`'${r.name || r.sub}'을 작년 금액으로 다시 넣었어요.`); } return;
+    }
     if (act === 'export') return doExport();
     if (act === 'reset') {
       if (!confirm('이 요구서 작업 내용을 지우고 새로 시작할까요?\n(불러온 카드 원본과 내보낸 엑셀 파일은 그대로예요.)')) return;
@@ -370,7 +512,9 @@
     }
     if (act === 'del') {
       if (!confirm(`'${r.sub} / ${r.name || '(빈 줄)'}' 줄을 지울까요?`)) return;
-      D.rows.splice(D.rows.indexOf(r), 1); save(); render(); return;
+      D.rows.splice(D.rows.indexOf(r), 1); sel.delete(r.id);
+      if (r.revived && D.last) D.gone = [...(D.gone || []), Number(r.revived)].sort((a, b) => a - b);
+      save(); render(); return;
     }
     if (act === 'addBelow') {
       const n = bonRowFrom({ sub: r.sub, item: r.item, cost: r.cost, budget: 0 }); n.ref = null; n.policy = r.policy; n.unit = r.unit;
@@ -394,11 +538,14 @@
     else { bonApply(r, k, v); if (e.type === 'change') { if (k === 'target') el.value = won(r.amount); else if (k === 'price') el.value = r.price ? won(r.price) : ''; else if (k === 'people' || k === 'times') el.value = r[k] || ''; bonRefresh(tr, r); } else if (k === 'formula') bonRefresh(tr, r); }
     save();
   }
+  // Shift를 누르고 줄을 누를 때 글자가 파랗게 잡히지 않게 해요
+  document.addEventListener('mousedown', (e) => { if (e.shiftKey && S.mode === 'bon' && e.target.closest('table.bon tbody tr[data-id]') && !e.target.closest('input,select,button')) e.preventDefault(); });
   document.addEventListener('input', onEdit);
   document.addEventListener('change', onEdit);
   document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input[data-k]')) e.target.blur(); });
 
   $('#filePick').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadCard(f); });
+  $('#lastPick').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadLast(f); });
   // 끌어다 놓기: 창 어디에 놓아도 돼요(페이지가 바뀌지 않게 막아요)
   let dragDepth = 0;
   const dz = () => document.querySelector('[data-drop]');
@@ -410,6 +557,7 @@
     const f = e.dataTransfer && e.dataTransfer.files[0];
     if (!f) return;
     if (!/\.(xls|xlsx)$/i.test(f.name)) { toast('엑셀 파일(.xls, .xlsx)만 넣을 수 있어요.', true); return; }
+    if (S.mode === 'bon' && e.target.closest && e.target.closest('[data-drop-last]')) { loadLast(f); return; }
     loadCard(f);
   });
 
