@@ -210,6 +210,9 @@ label.fix:has(input:checked) span{color:var(--warn);font-weight:700}
 table.form.bon .calc input:not([type=checkbox]){width:74px}
 table.form.bon .calc input.s{width:40px}
 table.form.bon .calc{gap:2px}
+table.form.chu .calc input:not([type=checkbox]){width:78px}
+table.form.chu .calc input.s{width:42px}
+table.form.chu .calc{gap:2px}
 table.form.bon .amt{min-width:92px}
 table.form.bon td.num .hint{white-space:normal}
 
