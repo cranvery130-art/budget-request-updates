@@ -219,11 +219,16 @@
     </div>`;
   }
   const unitSel = (list, v, k) => `<select data-k="${k}">${list.map((u) => `<option ${u === v ? 'selected' : ''}>${u}</option>`).join('')}</select>`;
-  const calcHtml = (r, priceRO) => `<div class="calc">
-      <input data-k="price" placeholder="단가" value="${esc(r.price ? won(r.price) : '')}" ${priceRO ? 'readonly title="요구금액·인원·횟수로 자동 계산돼요. 직접 바꿔도 돼요."' : ''} inputmode="numeric"><span>원×</span>
-      <input class="s" data-k="people" placeholder="인원" value="${esc(r.people || '')}" inputmode="numeric">${unitSel(PEOPLE_UNITS, r.peopleUnit, 'peopleUnit')}<span>×</span>
-      <input class="s" data-k="times" placeholder="횟수" value="${esc(r.times || '')}" inputmode="numeric">${unitSel(TIMES_UNITS, r.timesUnit, 'timesUnit')}
+  // 추경 산출기초: 본예산처럼 칸마다 '고정' 체크가 있어요
+  const chuCalcHtml = (r) => `<div class="calc">
+      ${fixBox(r, 'price')}<input class="${fixed(r, 'price').trim()}" data-k="price" placeholder="단가" value="${esc(r.price ? won(r.price) : '')}" inputmode="numeric"><span>원×</span>
+      ${fixBox(r, 'people')}<input class="s${fixed(r, 'people')}" data-k="people" placeholder="인원" value="${esc(r.people || '')}" inputmode="numeric">${unitSel(PEOPLE_UNITS, r.peopleUnit, 'peopleUnit')}<span>×</span>
+      ${fixBox(r, 'times')}<input class="s${fixed(r, 'times')}" data-k="times" placeholder="횟수" value="${esc(r.times || '')}" inputmode="numeric">${unitSel(TIMES_UNITS, r.timesUnit, 'timesUnit')}
     </div>`;
+  // 증감 칸 글자: +5,000 / -5,000
+  const signWon = (n) => { const v = Math.round(toNum(n)); return v > 0 ? '+' + won(v) : v < 0 ? '-' + won(-v) : ''; };
+  // +·-·△ 부호를 읽어요(△는 감액)
+  const signNum = (v) => { const t = String(v == null ? '' : v).replace(/[△▽]/g, '-').replace(/[^\d+\-]/g, ''); const neg = /^[^\d]*-/.test(t); const n = Number(t.replace(/[^\d]/g, '')) || 0; return neg ? -n : n; };
 
   // 사업·항목이 바뀌는 곳에 굵은 줄을 긋고, 세부항목명이 바뀔 때마다 바탕색을 번갈아 칠해요
   let band = 0;
@@ -257,12 +262,13 @@
       <td class="grp ${sameSub ? 'cont' : ''}">${esc(r.sub)}</td>
       <td class="grp ${sameItem ? 'cont' : ''}">${esc(r.item)}</td>
       <td>${esc(r.name)}<span class="hint">${esc(r.cost)}</span></td>
-      <td class="num"><input class="amt" data-k="A" value="${won(r.A)}" ${auto ? 'readonly title="산출기초로 계산돼요"' : ''} inputmode="numeric">
+      <td class="num"><div class="amtrow">${fixBox(r, 'amount')}<input class="amt${fixed(r, 'amount')}" data-k="A" value="${won(r.A)}" inputmode="numeric"></div>
+        <span class="adj" data-out="adj">${esc(r.adjNote || '')}</span>
         <span class="hint">원인행위 ${won(r.committed)} · <button class="btn link" data-act="useCommitted">집행액</button> <button class="btn link" data-act="useBase">기정액</button></span></td>
       <td class="num">${won(r.B)}</td>
       <td class="num"><span data-out="delta">${deltaHtml(d)}</span>
-        <label class="plus">증액 <input data-k="plus" value="${esc(r.plus ? won(r.plus) : '')}" placeholder="0" inputmode="numeric"></label></td>
-      <td>${calcHtml(r, false)}
+        <label class="plus" title="기정예산액에서 늘릴 금액은 +, 줄일 금액은 -를 앞에 붙여 적어요">증감 <input data-k="plus" value="${esc(signWon(r.plus))}" placeholder="+0 / -0" inputmode="numeric"></label></td>
+      <td>${chuCalcHtml(r)}
         <div class="btxt"><input data-k="basis" list="basisList" value="${esc(C.chuBasis(r))}" placeholder="예: 사업취소, 집행잔액 감액"><span class="auto" data-out="auto">${auto ? '자동' : ''}</span></div></td>
       <td><input class="t" data-k="note" value="${esc(r.note)}"></td>
     </tr>`;
@@ -278,8 +284,8 @@
     <details class="how" ${D.rows.length ? '' : 'open'}><summary>사용법</summary><ol>
       <li>사업관리카드(예산) 엑셀을 끌어다 놓거나 [파일 고르기]로 넣어요. 두 금액이 다른 줄(집행 후 남거나 모자란 줄)이 처음부터 체크돼요.</li>
       <li><b>감액</b>: 그대로 두면 추경요구액이 원인행위금액(집행한 만큼)이라 남은 금액이 감액돼요. 다른 금액으로 바꾸려면 추경요구액 칸에 바로 적어요.</li>
-      <li><b>증액</b>: [증액] 칸에 늘릴 금액을 적으면 추경요구액 = 기정예산액 + 증액이 되고, 증감 칸에 +로 보여요.</li>
-      <li><b>산출기초</b>: 단가·인원·횟수를 적으면 추경요구액이 저절로 계산되고 "25,000원×2명×3회=150,000원"처럼 써져요. 이유만 쓰려면 아래 글칸에 "사업취소"처럼 적어요.</li>
+      <li><b>증감</b>: [증감] 칸에 <b>+</b>나 <b>-</b>를 먼저 쓰고 금액을 적어요. +50,000이면 늘리고, -50,000이면 줄여서 추경요구액 = 기정예산액 ± 금액이 돼요.</li>
+      <li><b>산출기초</b>: 단가·인원·횟수를 적으면 추경요구액이 저절로 계산되고 "25,000원×2명×3회=150,000원"처럼 써져요. 칸 옆 <b>고정</b>을 체크한 칸은 그대로 두고, 체크 안 한 칸이 맞춰 계산돼요(본예산과 같아요). 이유만 쓰려면 아래 글칸에 "사업취소"처럼 적어요.</li>
       <li>위의 부서·담당자·변경사유를 채우고 [엑셀로 내보내기]를 눌러요. 추경예산요구서 서식 모양 그대로 새 파일이 만들어져요.</li>
       <li>중간에 멈춰도 돼요. 내보낸 엑셀을 나중에 다시 넣으면 하던 작업이 이어서 열려요. 자세한 건 위쪽 [가이드]를 눌러 봐요.</li>
     </ol></details>
@@ -310,25 +316,36 @@
   }
 
   // 한 줄의 값이 바뀌면 계산하고, 지금 입력 중인 칸은 건드리지 않고 나머지만 새로 써요
+  // 고정(체크)한 칸은 그대로 두고 나머지 칸을 맞춰요. 계산은 본예산과 같은 core.js bonRecalc를 써요(요구금액 자리에 추경요구액 A).
+  function chuRecalc(r, k) {
+    r.amount = Math.round(toNum(r.A));
+    C.bonRecalc(r, k);
+    r.A = Math.round(toNum(r.amount)); delete r.amount; delete r.target; delete r.formulaAuto;
+    r.basisAuto = true;
+  }
   function chuApply(r, k, val) {
     if (k === 'include') { r.include = !!val; return; }
-    if (['price', 'people', 'times'].includes(k)) r[k] = k === 'price' ? toNum(val) || '' : posInt(val) || '';
-    else if (k === 'A') { r.A = Math.round(toNum(val)); r.plus = ''; }
-    else if (k === 'plus') { const p = Math.round(toNum(val)); r.plus = p || ''; r.A = Math.round(toNum(r.B)) + p; r.price = ''; r.basisAuto = true; }
+    const B = Math.round(toNum(r.B));
+    if (k === 'A') { r.A = Math.round(toNum(val)); r.plus = ''; if (!(r.fix && r.fix.amount)) r.lock = 'amount'; chuRecalc(r, 'amount'); }
+    else if (k === 'plus') {
+      const p = signNum(val); r.A = B + p; r.plus = p || '';
+      if (!(r.fix && r.fix.amount)) r.lock = 'amount';
+      chuRecalc(r, 'amount');
+      if (r.plus !== '') r.plus = r.A - B; // 올림으로 추경요구액이 바뀌면 증감도 맞춰요
+    }
+    else if (k === 'price') { r.price = toNum(val) || ''; r.lock = r.price ? 'price' : 'amount'; chuRecalc(r, 'price'); if (r.plus !== '') r.plus = r.A - B; }
+    else if (k === 'people' || k === 'times') { r[k] = posInt(val) || ''; chuRecalc(r, k); if (r.plus !== '') r.plus = r.A - B; }
     else if (k === 'basis') { r.basis = val; r.basisAuto = !String(val).trim() ? true : false; return; }
     else r[k] = val;
-    if (['price', 'people', 'times', 'peopleUnit', 'timesUnit'].includes(k)) {
-      if (toNum(r.price)) { r.A = C.product(r); r.basisAuto = true; r.plus = ''; }
-    }
-    if (k !== 'include' && Math.round(toNum(r.A)) !== Math.round(toNum(r.B))) r.include = true;
+    if (Math.round(toNum(r.A)) !== B) r.include = true;
   }
   function chuRefresh(tr, r) {
     const act = document.activeElement;
     const set = (k, v) => { const el = tr.querySelector(`[data-k="${k}"]`); if (el && el !== act) el.value = v; };
-    set('A', won(r.A)); set('plus', r.plus ? won(r.plus) : ''); set('price', r.price ? won(r.price) : '');
+    set('A', won(r.A)); set('plus', signWon(r.plus)); set('price', r.price ? won(r.price) : '');
     set('people', r.people || ''); set('times', r.times || ''); set('basis', C.chuBasis(r));
     const auto = r.basisAuto !== false && toNum(r.price);
-    const a = tr.querySelector('[data-k="A"]'); a.readOnly = !!auto; a.title = auto ? '산출기초로 계산돼요' : '';
+    const adj = tr.querySelector('[data-out="adj"]'); if (adj) adj.textContent = r.adjNote || '';
     tr.querySelector('[data-out="auto"]').textContent = auto ? '자동' : '';
     tr.querySelector('[data-out="delta"]').innerHTML = deltaHtml(Math.round(toNum(r.A)) - Math.round(toNum(r.B)));
     tr.querySelector('[data-k="include"]').checked = !!r.include;
@@ -528,7 +545,7 @@
       return;
     }
     if (act === 'useCommitted' || act === 'useBase') {
-      r.A = Math.round(toNum(act === 'useCommitted' ? r.committed : r.B)); r.plus = ''; r.price = ''; r.basisAuto = true;
+      r.A = Math.round(toNum(act === 'useCommitted' ? r.committed : r.B)); r.plus = ''; r.adjNote = ''; if (!(r.fix && r.fix.price)) r.price = ''; r.basisAuto = true;
       if (r.A !== Math.round(toNum(r.B))) r.include = true;
       chuRefresh(tr, r); save(); return;
     }
@@ -552,7 +569,7 @@
   function liveComma(el) {
     const v = el.value; const caret = el.selectionStart == null ? v.length : el.selectionStart;
     const digitsBefore = v.slice(0, caret).replace(/[^\d]/g, '').length;
-    const neg = /^\s*-/.test(v) ? '-' : '';
+    const neg = /^\s*[-△]/.test(v) ? '-' : (el.dataset.k === 'plus' && /^\s*\+/.test(v) ? '+' : '');
     const d = v.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
     const out = d ? neg + Number(d).toLocaleString('ko-KR') : neg;
     if (out === v) return;
@@ -580,7 +597,7 @@
       if (e.type !== 'change') return;
       const { tr, r } = rowOf(el); if (!r) return;
       r.fix = { ...(r.fix || {}), [el.dataset.fix]: el.checked };
-      const inp = tr.querySelector(`[data-k="${el.dataset.fix === 'amount' ? 'target' : el.dataset.fix}"]`); if (inp) inp.classList.toggle('fixed', el.checked);
+      const inp = tr.querySelector(`[data-k="${el.dataset.fix === 'amount' ? (S.mode === 'chu' ? 'A' : 'target') : el.dataset.fix}"]`); if (inp) inp.classList.toggle('fixed', el.checked);
       save(); return;
     }
     if (el.dataset.x != null || el.dataset.xu != null) {
@@ -597,7 +614,7 @@
     if (e.type === 'change' && !NUMK.has(k) && el.tagName !== 'SELECT' && el.type !== 'checkbox') return;
     const { tr, r } = rowOf(el); if (!r) return;
     const v = el.type === 'checkbox' ? el.checked : el.value;
-    if (S.mode === 'chu') { chuApply(r, k, v); if (k === 'basis') chuRefresh(tr, r); if (e.type === 'change') { if (NUMK.has(k)) el.value = k === 'people' || k === 'times' ? (r[k] || '') : (k === 'plus' ? (r.plus ? won(r.plus) : '') : (k === 'price' ? (r.price ? won(r.price) : '') : won(r[k]))); chuRefresh(tr, r); } }
+    if (S.mode === 'chu') { chuApply(r, k, v); if (k === 'basis') chuRefresh(tr, r); if (e.type === 'change') { if (NUMK.has(k)) el.value = k === 'people' || k === 'times' ? (r[k] || '') : (k === 'plus' ? signWon(r.plus) : (k === 'price' ? (r.price ? won(r.price) : '') : won(r[k]))); chuRefresh(tr, r); } }
     else { bonApply(r, k, v); if (e.type === 'change') { if (k === 'target') el.value = won(r.amount); else if (k === 'price') el.value = r.price ? won(r.price) : ''; else if (k === 'people' || k === 'times') el.value = r[k] || ''; bonRefresh(tr, r); } else if (k === 'formula') bonRefresh(tr, r); }
     save();
   }
