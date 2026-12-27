@@ -812,7 +812,7 @@
     } catch (e) { toast('지난 작업을 읽지 못해 새로 시작해요.', true); }
     try { const v = await api.version(); if (v) $('#ver').textContent = 'v' + v; } catch (e) { /* 무시 */ }
     render();
-    $('#guideBtn').addEventListener('click', () => window.Guide.open({ chu: 0, bon: 1, sung: 2 }[S.mode] || 0));
+    $('#guideBtn').addEventListener('click', () => window.Guide.open({ sung: 0, chu: 1, bon: 2 }[S.mode] || 0));
     if (window.Guide.shouldShow()) window.Guide.open(0);
     window.Updater.start();
   })();
