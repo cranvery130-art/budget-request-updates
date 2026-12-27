@@ -28,9 +28,11 @@
       v: 1, mode: 'chu',
       chu: { meta: { title: `${y}학년도 학교회계  추가경정예산 요구서`, person: '', reason: '', dept: '' }, rows: [], source: null, view: 'nz' },
       bon: { meta: { title: `${y + 1}학년도 학교회계 본예산 편성 요구서`, owner: '', deadline: '', extra: '** 정책사업-단위사업 은 생략가능' }, rows: [], source: null, withZero: false },
+      sung: { meta: { title: `${y}학년도 학교회계 성립전예산 편성 요구서`, fund: '목적사업비전입금', biz: '', amount: '', docNo: '', docDate: '', person: '', due: '', owner: '' }, checks: {}, rows: [], source: null, picks: null },
     };
   }
   let S = blankState();
+  const MODE_NAME = { chu: '추가경정예산 요구서', bon: '본예산 편성 요구서', sung: '성립전예산 편성 요구서' };
 
   // ------------------------------------------------------------ 저장
   let saveTimer = null;
@@ -83,6 +85,7 @@
     let items, got;
     try { got = await readRows(file); } catch (e) { toast(e.message, true); return; }
     if (got && got.resume) return resumeFrom(file, got.resume);
+    if (mode === 'sung') return loadSungCard(file, got);
     try { items = C.parseCard(got); } catch (e) {
       toast(/예산현액/.test(e.message) ? e.message + ' (이 프로그램으로 내보낸 요구서라면 이어서 할 정보가 없는 옛 파일이에요.)' : e.message, true); return;
     }
@@ -101,8 +104,17 @@
     save(); render();
     toast(`${file.name}에서 ${items.length}개 항목을 읽었어요.`);
   }
+  // 성립전: 카드는 세부사업·세부항목·비목 이름을 고를 때만 써요(표 줄은 바꾸지 않아요)
+  function loadSungCard(file, got) {
+    let items; try { items = C.parseCard(got); } catch (e) { toast(e.message, true); return; }
+    const uniq = (f) => [...new Set(items.map(f).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 500);
+    S.sung.picks = { sub: uniq((it) => it.sub), item: uniq((it) => it.item), cost: uniq((it) => it.cost) };
+    S.sung.source = { name: file.name, at: Date.now(), fileTime: file.lastModified || null, count: items.length };
+    save(); render();
+    toast(`${file.name}에서 세부사업 ${S.sung.picks.sub.length}개 이름을 읽었어요. 표의 이름 칸을 누르면 골라 쓸 수 있어요.`);
+  }
   function resumeFrom(file, { mode, data }) {
-    const name = mode === 'chu' ? '추가경정예산 요구서' : '본예산 편성 요구서';
+    const name = MODE_NAME[mode];
     const cur = S[mode];
     if (cur.rows.length && !confirm(`'${file.name}'은 이 프로그램으로 내보낸 ${name}예요.\n지금 화면의 ${name} 작업을 이 파일 내용으로 바꿔 이어서 할까요?`)) return;
     const b = blankState()[mode];
@@ -364,11 +376,12 @@
   }
   // 한 줄만 다시 그려요(표 스크롤·줄 색은 그대로)
   function redrawRow(tr, r) {
-    const rows = S.bon.rows; const i = rows.indexOf(r); const cls = tr.className;
-    tr.outerHTML = bonRowHtml(r, i, rows);
+    const rows = S[S.mode].rows; const i = rows.indexOf(r); const cls = tr.className;
+    tr.outerHTML = S.mode === 'sung' ? sungRowHtml(r, i, rows) : bonRowHtml(r, i, rows);
     const nt = document.querySelector(`tr[data-id="${r.id}"]`); if (nt) nt.className = cls;
-    const sum = $('#sum'); if (sum) sum.innerHTML = bonSumHtml();
+    const sum = $('#sum'); if (sum) sum.innerHTML = rowSumHtml();
   }
+  const rowSumHtml = () => (S.mode === 'sung' ? sungSumHtml() : bonSumHtml());
   function bonRefresh(tr, r) {
     const act = document.activeElement;
     const set = (k, v) => { const el = tr.querySelector(`[data-k="${k}"]`); if (el && el !== act) el.value = v; };
@@ -376,7 +389,7 @@
     set('formula', C.bonFormula(r));
     tr.querySelector('[data-out="auto"]').textContent = r.formulaAuto !== false && toNum(r.price) ? '자동' : '';
     tr.querySelector('[data-out="adj"]').textContent = r.adjNote || '';
-    const sum = $('#sum'); if (sum) sum.innerHTML = bonSumHtml();
+    const sum = $('#sum'); if (sum) sum.innerHTML = rowSumHtml();
   }
   function bonSumHtml() {
     const rows = S.bon.rows; const tot = rows.reduce((a, r) => a + Math.round(toNum(r.amount)), 0);
@@ -474,6 +487,91 @@
     return lines.join('\n');
   }
 
+  // ------------------------------------------------------------ 성립전예산 모드
+  // 근거: 학교회계 규칙 제15조②, 2027 학교회계 예산편성 기본지침 36·37쪽(요건·절차), 348쪽(에듀파인 메뉴)
+  const FUNDS = ['목적사업비전입금', '총액배분사업비', '지자체 보조금·지원금', '수익자부담경비', '학교발전기금전입금', '다른학교회계전입금', '기타지원금'];
+  const CHECK_LABEL = {
+    purpose: '용도가 정해진 돈이에요(목적이 적힌 교부 공문이 있어요)',
+    full: '필요한 돈 전액이 교부됐거나, 교부 예정 총액이 통보됐어요',
+    council: '(수익자부담경비) 1인당 징수한도액 등을 운영위원회에서 미리 심의했어요',
+    urgent: '다음 추경까지 기다리면 늦어요(시간이 넉넉하면 다음 추경에 편성해요)',
+  };
+  function sungReq(D) {
+    const need = C.sungNeed(D.meta.fund); const c = D.checks || {};
+    return { need, ok: need.every((k) => c[k]), ben: D.meta.fund === C.SUNG_BEN };
+  }
+  function sungReqHtml(D) {
+    const q = sungReq(D); const c = D.checks || {};
+    const box = (k) => { const off = !(k === 'urgent' || q.need.includes(k)); return `<label class="${off ? 'na' : ''}"><input type="checkbox" data-c="${k}" ${c[k] && !off ? 'checked' : ''} ${off ? 'disabled' : ''}> ${CHECK_LABEL[k]}</label>`; };
+    return `<h3>② 성립전으로 써도 되는지 확인 <span class="muted">(기본지침 36쪽)</span></h3>
+      ${['purpose', 'full', 'council', 'urgent'].map(box).join('')}
+      <span class="reqst ${q.ok ? 'ok' : ''}">${q.ok ? '✓ 성립전예산 요건을 갖췄어요.' : (q.ben ? '수익자부담경비는 운영위원회 사전 심의를 거친 것만 성립전으로 쓸 수 있어요.' : '용도가 정해지고 전액이 교부된 돈만 성립전으로 쓸 수 있어요.')} 체크한 내용은 내보낸 파일의 '집행 요건 확인'에 함께 적혀요.</span>`;
+  }
+  function sungSumHtml() {
+    const D = S.sung; const t = C.sungTotals(D);
+    const noFormula = D.rows.filter((r) => toNum(r.amount) && !C.bonFormula(r)).length;
+    const st = t.diff === 0 ? `<b class="okc">0 (일치)</b>` : `<b class="down">${t.diff > 0 ? '' : '△'}${won(Math.abs(t.diff))}</b>`;
+    return `<div>줄 수<b>${D.rows.length}</b></div><div>교부액(세입)<b>${won(t.inc)}</b></div><div>편성 합계(세출)<b>${won(t.out)}</b></div><div>${t.diff < 0 ? '넘친 금액' : '남은 금액'}${st}</div><div>산출식 빈 줄<b class="${noFormula ? 'down' : ''}">${noFormula}</b></div>`;
+  }
+  function sungRowHtml(r, i, all) {
+    const auto = r.formulaAuto !== false && toNum(r.price);
+    const inp = (k, ph, list) => `<input class="t" size="4" data-k="${k}" value="${esc(r[k])}" placeholder="${ph || ''}"${list ? ` list="${list}"` : ''}>`;
+    return `<tr data-id="${r.id}" class="${grpClass(r, all[i - 1])}">
+      <td>${inp('sub', '', 'subList')}</td><td>${inp('item', '', 'itemList')}</td><td>${inp('cost', '', 'costList')}</td><td>${inp('name')}</td>
+      <td>${bonCalcHtml(r)}<div class="btxt"><input data-k="formula" value="${esc(C.bonFormula(r))}" placeholder="단가·인원·횟수를 넣으면 자동으로 써져요"><span class="auto" data-out="auto">${auto ? '자동' : ''}</span></div></td>
+      <td class="num"><div class="amtrow">${fixBox(r, 'amount')}<input class="amt${fixed(r, 'amount')}" data-k="target" value="${won(r.amount)}" inputmode="numeric"></div>
+        <span class="adj" data-out="adj">${esc(r.adjNote || '')}</span></td>
+      <td>${inp('owner', '예: 홍길동')}</td>
+      <td class="rowact"><button class="btn sm" data-act="addBelow" title="아래에 같은 사업으로 줄 추가">＋</button><button class="btn sm" data-act="del" title="이 줄 삭제">－</button></td>
+    </tr>`;
+  }
+  function sungRowNew(from) {
+    const r = bonRowFrom({ sub: from && from.sub, item: from && from.item, cost: from && from.cost, budget: null });
+    r.ref = null; r.target = 0; r.amount = 0; r.owner = S.sung.meta.owner || ''; return r;
+  }
+  function renderSung() {
+    const D = S.sung; const m = D.meta; const P = D.picks || { sub: [], item: [], cost: [] };
+    if (!D.rows.length) D.rows.push(sungRowNew());
+    const opt = (list) => list.map((x) => `<option value="${esc(x)}">`).join('');
+    const src = D.source;
+    const srcBar = src ? `<div class="loaded" data-drop>${src.resumed
+      ? `이어서 연 파일: <b>${esc(src.resumed)}</b> · <span class="stamp">이 파일 마지막 저장 ${esc(when(src.savedAt) || '알 수 없음')}</span>`
+      : `불러온 카드: <b>${esc(src.name)}</b> · 세부사업 이름을 고를 때만 써요 · ${src.count}개 항목`}${src.lastExport ? ` · <span class="stamp">마지막 내보내기 ${esc(when(src.lastExport.at))} (${esc(src.lastExport.name)})</span>` : ''}
+        <span class="sp"></span><button class="btn sm" data-act="pick">다른 카드 불러오기</button></div>`
+      : `<div class="loaded hintbar" data-drop>사업관리카드를 넣지 않아도 돼요. 넣으면 표의 세부사업·세부항목·비목 칸에서 이름을 골라 쓸 수 있어요. 이 프로그램으로 내보낸 성립전 요구서를 넣으면 이어서 작업해요.<span class="sp"></span><button class="btn sm" data-act="pick">파일 고르기</button></div>`;
+    return `
+    <div class="page-head"><div><h2>성립전예산 편성 요구서</h2><p>용도가 정해진 돈이 추경 전에 내려왔을 때, 받은 돈(세입)만큼 쓸 곳(세출)을 짜요. 세입과 세출 합계가 같아야 내보낼 수 있어요.</p></div>
+      <div class="head-act"><button class="btn" data-act="reset">새로 시작</button><button class="btn" data-act="pick">사업관리카드 불러오기(선택)</button><button class="btn primary" data-act="export">엑셀로 내보내기</button></div></div>
+    <details class="how" ${D.rows.some((r) => toNum(r.amount)) ? '' : 'open'}><summary>사용법</summary><ol>
+      <li><b>받은 돈(세입)</b>: 교부 공문을 보고 재원 종류, 사업명, 교부액, 공문 번호·날짜를 적어요. 1·2차로 나눠 내려와도 교부 예정 총액이 통보됐으면 그 총액으로 편성할 수 있어요(기본지침 350쪽 Q9).</li>
+      <li><b>요건 확인</b>: 성립전예산은 용도가 정해지고 전액 교부된 돈, 또는 운영위원회 심의를 미리 거친 수익자부담경비만 쓸 수 있어요. 해당하는 칸을 체크해요.</li>
+      <li><b>쓸 곳(세출)</b>: 본예산과 같은 방법이에요. 단가·인원·횟수를 넣으면 산출식이 써지고, <b>고정</b> 체크와 산출식 [＋]도 똑같이 써요.</li>
+      <li>위쪽 <b>남은 금액</b>이 0이 되면(세입 = 세출) [엑셀로 내보내기]를 눌러요.</li>
+      <li>내보낸 뒤 K-에듀파인 [예산관리] → [예산운영] → [성립전예산관리]에 등록하고 결재해요. 성립전 편성 내역은 <b>다음 추경에 꼭 반영</b>해요.</li>
+    </ol></details>
+    ${srcBar}
+    <div class="src">
+      <h3>① 받은 돈(세입)</h3>
+      <label>재원 종류<select data-m="fund">${FUNDS.map((f) => `<option ${f === m.fund ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+      <label class="w2">사업명(교부 공문 제목)<input data-m="biz" value="${esc(m.biz)}" placeholder="예: 2027. 학생 체육활동 활성화 지원"></label>
+      <label>교부액(원)<input class="amtin" data-m="amount" value="${m.amount !== '' ? won(m.amount) : ''}" placeholder="0" inputmode="numeric"></label>
+      <label>교부 공문 번호<input data-m="docNo" value="${esc(m.docNo)}" placeholder="예: 체육건강과-1234"></label>
+      <label>공문 날짜<input data-m="docDate" value="${esc(m.docDate)}" placeholder="예: 2027. 4. 3."></label>
+      <label>부서 및 담당자<input data-m="person" value="${esc(m.person)}" placeholder="예: 체육부 홍길동"></label>
+      <label>집행(정산) 기한<input data-m="due" value="${esc(m.due)}" placeholder="예: 2027. 12. 10."></label>
+      <label class="w4">제목<input data-m="title" value="${esc(m.title)}"></label>
+    </div>
+    <div class="req" id="req">${sungReqHtml(D)}</div>
+    <div class="toolbar"><span class="muted">③ 쓸 곳(세출) · 사업담당자 <input class="ownerin" data-m="owner" value="${esc(m.owner)}" placeholder="예: 홍길동"></span><div class="sum" id="sum">${sungSumHtml()}</div></div>
+    <div class="sheet"><table class="form bon sung">
+      <colgroup><col style="width:12%"><col style="width:10%"><col style="width:9%"><col style="width:13%"><col><col style="width:140px"><col style="width:7%"><col style="width:64px"></colgroup>
+      <thead><tr><th class="pink">세부사업명</th><th>세부항목명</th><th>원가통계비목명</th><th>산출내역</th><th>산출식 (단가×인원×횟수)</th><th>편성금액</th><th>사업담당자</th><th></th></tr></thead>
+      <tbody>${D.rows.map(sungRowHtml).join('')}</tbody>
+    </table><div class="addbar"><button class="btn sm" data-act="addEnd">＋ 맨 아래에 빈 줄 추가</button></div></div>
+    <datalist id="subList">${opt(P.sub)}</datalist><datalist id="itemList">${opt(P.item)}</datalist><datalist id="costList">${opt(P.cost)}</datalist>
+    <div class="after"><b>내보낸 뒤</b>: K-에듀파인 [예산관리] → [예산운영] → [성립전예산관리]에 같은 내용을 등록하고 결재해요(기본지침 348쪽). 성립전예산은 <b>다음 추경에 반드시 반영</b>해야 해요(학교회계 규칙 제15조). 추경예산안확정 결재 중에는 성립전 편성이 안 돼요.</div>`;
+  }
+
   // ------------------------------------------------------------ 그리기·이벤트
   const PRIVACY = `<p class="foot">작업 내용은 이 PC의 사용자 폴더(%APPDATA%\\예산 요구서 작성 프로그램\\작업)에만 자동 저장되고 인터넷으로 보내지 않아요(인터넷은 새 버전 확인에만 써요). 지우려면 [새로 시작]을 눌러요. 내보낸 엑셀에는 담당자 이름이 들어가니 학교 보관 규칙대로 관리해 주세요.</p>`;
   function render() {
@@ -482,7 +580,7 @@
     // 같은 탭을 다시 그릴 때(줄 삭제·추가 등)는 보던 자리(화면·표 스크롤)를 그대로 지켜요
     const main = $('#main'); const sheet0 = $('.sheet');
     const keep = lastRenderMode === S.mode ? { main: main.scrollTop, top: sheet0 ? sheet0.scrollTop : 0, left: sheet0 ? sheet0.scrollLeft : 0 } : null;
-    main.innerHTML = (S.mode === 'chu' ? renderChu() : renderBon()) + PRIVACY;
+    main.innerHTML = (S.mode === 'chu' ? renderChu() : S.mode === 'sung' ? renderSung() : renderBon()) + PRIVACY;
     const sum = $('#sum'); if (sum && S.mode === 'chu') sum.innerHTML = chuSumHtml();
     if (keep) { main.scrollTop = keep.main; const sh = $('.sheet'); if (sh) { sh.scrollTop = keep.top; sh.scrollLeft = keep.left; } }
     lastRenderMode = S.mode;
@@ -534,6 +632,7 @@
     }
     if (act === 'checkDiff') { D.rows.forEach((r) => { if (Math.round(toNum(r.A)) !== Math.round(toNum(r.B))) r.include = true; }); save(); render(); return; }
     if (act === 'uncheckAll') { D.rows.forEach((r) => { r.include = false; }); save(); render(); return; }
+    if (act === 'addEnd' && S.mode === 'sung') { const n = sungRowNew(); D.rows.push(n); save(); render(); focusRow(n.id); return; }
     if (act === 'addEnd') { D.rows.push(bonRowFrom({ budget: null })); D.rows[D.rows.length - 1].ref = null; D.rows[D.rows.length - 1].target = 0; D.rows[D.rows.length - 1].amount = 0; save(); render(); focusRow(D.rows[D.rows.length - 1].id); return; }
     const { tr, r } = rowOf(b); if (!r) return;
     if (act === 'addFactor' || act === 'delFactor') {
@@ -555,6 +654,7 @@
       if (r.revived && D.last) D.gone = [...(D.gone || []), Number(r.revived)].sort((a, b) => a - b);
       save(); render(); return;
     }
+    if (act === 'addBelow' && S.mode === 'sung') { const n = sungRowNew(r); D.rows.splice(D.rows.indexOf(r) + 1, 0, n); save(); render(); focusRow(n.id); return; }
     if (act === 'addBelow') {
       const n = bonRowFrom({ sub: r.sub, item: r.item, cost: r.cost, budget: 0 }); n.ref = null; n.policy = r.policy; n.unit = r.unit;
       D.rows.splice(D.rows.indexOf(r) + 1, 0, n); save(); render(); focusRow(n.id); return;
@@ -580,6 +680,25 @@
   }
   function onEdit(e) {
     const el = e.target;
+    if (el.dataset.c) {
+      if (e.type !== 'change') return;
+      S.sung.checks = { ...(S.sung.checks || {}), [el.dataset.c]: el.checked };
+      $('#req').innerHTML = sungReqHtml(S.sung); save(); return;
+    }
+    if (S.mode === 'sung' && el.dataset.m) {
+      const D = S.sung; const k = el.dataset.m; const before = D.meta[k];
+      if (k === 'amount') {
+        if (e.type === 'input') liveComma(el);
+        D.meta.amount = el.value.trim() === '' ? '' : Math.max(0, Math.round(toNum(el.value)));
+        const sum = $('#sum'); if (sum) sum.innerHTML = sungSumHtml();
+      } else D.meta[k] = el.value;
+      if (k === 'fund') $('#req').innerHTML = sungReqHtml(D);
+      if (k === 'owner') D.rows.forEach((r) => {
+        if (r.owner && r.owner !== before) return;
+        r.owner = el.value; const c = document.querySelector(`tr[data-id="${r.id}"] [data-k="owner"]`); if (c) c.value = el.value;
+      });
+      save(); return;
+    }
     if (el.dataset.m) {
       const D = S[S.mode]; const before = D.meta[el.dataset.m];
       D.meta[el.dataset.m] = el.value;
@@ -651,6 +770,17 @@
       if (!D.rows.some((r) => r.include)) { toast('체크한 줄이 없어요. 내보낼 줄을 체크해 주세요.', true); return; }
       wb = C.buildChu(ExcelJS, { meta: { ...D.meta, sheetName: D.meta.dept || '추경예산요구서' }, rows: D.rows });
       name = `추경예산요구서_${D.meta.dept || '부서'}_${stamp}.xlsx`;
+    } else if (mode === 'sung') {
+      const rows = D.rows.filter((r) => toNum(r.amount) || C.txt(r.sub).trim() || C.txt(r.name).trim()).map((r) => ({ ...r, owner: r.owner || D.meta.owner }));
+      const t = C.sungTotals({ meta: D.meta, rows });
+      if (!t.inc) { toast('받은 돈(세입)의 교부액을 먼저 적어 주세요.', true); return; }
+      if (!rows.length) { toast('쓸 곳(세출) 줄이 없어요.', true); return; }
+      if (t.diff !== 0) { toast(`교부액(세입)과 편성 합계(세출)가 ${won(Math.abs(t.diff))}원 ${t.diff > 0 ? '모자라요' : '넘쳐요'}. 같게 맞춘 뒤 내보낼 수 있어요.`, true); return; }
+      if (!sungReq(D).ok && !confirm('성립전예산 요건 체크가 덜 됐어요. 요건에 맞지 않으면 성립전으로 쓸 수 없어요(기본지침 36쪽).\n그래도 내보낼까요?')) return;
+      const empty = rows.filter((r) => toNum(r.amount) && !C.bonFormula(r)).length;
+      if (empty && !confirm(`산출식이 비어 있는 줄이 ${empty}개 있어요. 그래도 내보낼까요?`)) return;
+      wb = C.buildSung(ExcelJS, { meta: { ...D.meta, sheetName: '성립전예산요구' }, checks: D.checks, rows });
+      name = `성립전예산요구서_${D.meta.biz || D.meta.person || '사업'}_${stamp}.xlsx`.replace(/\s+/g, '');
     } else {
       if (!D.rows.length) { toast('줄이 없어요.', true); return; }
       const rows = D.rows.map((r) => ({ ...r, owner: r.owner || D.meta.owner }));
@@ -659,7 +789,7 @@
       wb = C.buildBon(ExcelJS, { meta: { title: D.meta.title, note: bonNote(D.meta), sheetName: (D.meta.title.match(/^\d{4}/) || [''])[0] + '본예산요구' }, rows });
       name = `본예산편성요구서_${D.meta.owner || '담당자'}_${stamp}.xlsx`;
     }
-    const { source, ...keep } = D;
+    const { source, picks, ...keep } = D;
     C.addResume(wb, mode, { ...keep, savedAt: now.toISOString(), source: source ? { name: source.name } : null });
     try {
       const buf = await wb.xlsx.writeBuffer();
@@ -678,11 +808,11 @@
   (async () => {
     try {
       const t = await api.loadDraft();
-      if (t) { const d = JSON.parse(t); if (d && d.v === 1) { const b = blankState(); S = { ...b, ...d, chu: { ...b.chu, ...d.chu, meta: { ...b.chu.meta, ...(d.chu || {}).meta } }, bon: { ...b.bon, ...d.bon, meta: { ...b.bon.meta, ...(d.bon || {}).meta } } }; } }
+      if (t) { const d = JSON.parse(t); if (d && d.v === 1) { const b = blankState(); S = { ...b, ...d, chu: { ...b.chu, ...d.chu, meta: { ...b.chu.meta, ...(d.chu || {}).meta } }, bon: { ...b.bon, ...d.bon, meta: { ...b.bon.meta, ...(d.bon || {}).meta } }, sung: { ...b.sung, ...d.sung, meta: { ...b.sung.meta, ...(d.sung || {}).meta } } }; } }
     } catch (e) { toast('지난 작업을 읽지 못해 새로 시작해요.', true); }
     try { const v = await api.version(); if (v) $('#ver').textContent = 'v' + v; } catch (e) { /* 무시 */ }
     render();
-    $('#guideBtn').addEventListener('click', () => window.Guide.open(S.mode === 'bon' ? 1 : 0));
+    $('#guideBtn').addEventListener('click', () => window.Guide.open({ chu: 0, bon: 1, sung: 2 }[S.mode] || 0));
     if (window.Guide.shouldShow()) window.Guide.open(0);
     window.Updater.start();
   })();

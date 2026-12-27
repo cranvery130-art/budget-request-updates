@@ -222,3 +222,25 @@ table.form.bon .calc.has-x{flex-wrap:wrap;row-gap:3px;white-space:normal}
 .calc .xdel{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:11px;padding:0 2px;height:20px}
 .calc .xdel:hover{color:var(--bad)}
 .calc .addf{height:26px;min-width:26px;padding:0 6px;font-weight:700;color:var(--navy)}
+
+/* 성립전예산 */
+.src{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:8px 14px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--navy);padding:10px 14px;margin-bottom:10px}
+.src h3,.req h3{grid-column:1/-1;margin:0;font-size:14px;color:var(--navy)}
+.src label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);font-weight:700}
+.src label.w2{grid-column:span 2}
+.src label.w4{grid-column:1/-1}
+.src .amtin{text-align:right;font-weight:700}
+.req{background:var(--warn-soft);border:1px solid var(--warn-line);padding:8px 14px;margin-bottom:10px;font-size:13px;display:grid;grid-template-columns:1fr 1fr;gap:4px 18px}
+.req h3{color:var(--warn)}
+.req h3 .muted{font-weight:400;font-size:12px}
+.req label{display:flex;gap:6px;align-items:flex-start;cursor:pointer}
+.req label.na{color:#9aa3ae;cursor:default}
+.req .reqst{grid-column:1/-1;color:var(--warn);font-size:12.5px}
+.req .reqst.ok{color:var(--ok)}
+.sum b.okc{color:var(--ok)}
+.loaded.hintbar{border-left-color:var(--navy-line);color:var(--muted)}
+.ownerin{width:120px;height:26px;font-size:13px;margin-left:4px}
+.after{background:var(--navy-soft);border:1px solid var(--navy-line);padding:8px 14px;margin-top:10px;font-size:13px}
+.after b{color:var(--navy)}
+.tabs button{white-space:nowrap}
+@media (max-width:1680px){.top-sub{display:none}}

@@ -291,6 +291,127 @@
   }
 
 
+  // ---------------------------------------------------------------- 성립전예산 편성 요구서
+  // 지침에 정해진 서식이 없어서, 세입(교부 내역) → 세출(본예산과 같은 칸) → 세입·세출 확인 → 확인 사항 순서로 만들어요.
+  // 근거: 학교회계 규칙 제15조②, 학교회계 예산편성 기본지침 제1장-Ⅴ-5. 성립전예산
+  const SUNG_W = [17, 15, 14, 20, 34, 14, 15];
+  const SUNG_CHECKS = [
+    ['purpose', '용도가 지정된 경비임(목적이 적힌 교부 공문 있음)', 'gov'],
+    ['full', '소요 전액이 교부됐거나 교부 예정 총액이 통보됨', 'gov'],
+    ['council', '수익자부담경비로 1인당 징수한도액 등을 운영위원회에서 사전 심의함', 'ben'],
+    ['urgent', '차기 추경예산 편성 때까지 기다리면 집행 시기를 놓침', 'all'],
+  ];
+  const SUNG_BEN = '수익자부담경비';
+  // 재원에 따라 꼭 갖춰야 할 요건: 교부 경비는 용도 지정+전액 교부, 수익자부담경비는 운영위 사전 심의
+  function sungNeed(fund) { return fund === SUNG_BEN ? ['council'] : ['purpose', 'full']; }
+  function sungTotals(doc) {
+    const rows = doc.rows || [];
+    const out = rows.reduce((a, r) => a + Math.round(toNum(r.amount)), 0);
+    const inc = Math.round(toNum((doc.meta || {}).amount));
+    return { inc, out, diff: inc - out };
+  }
+
+  function buildSung(ExcelJS, doc) {
+    const m = doc.meta || {}; const ck = doc.checks || {};
+    const rows = doc.rows || [];
+    const wb = new ExcelJS.Workbook();
+    wb.creator = '예산 요구서 작성 프로그램';
+    const ws = wb.addWorksheet(String(m.sheetName || '성립전예산요구').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || '성립전예산요구', {
+      pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true,
+        margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 } },
+    });
+    ws.columns = SUNG_W.map((width) => ({ width }));
+    const M = (size, bold) => ({ name: '맑은 고딕', size, bold: !!bold });
+    const fillH = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F4F8' } };
+    ws.getRow(1).height = 12.75;
+    ws.mergeCells('A2:G2');
+    const t = ws.getCell('A2'); t.value = txt(m.title || '학교회계 성립전예산 편성 요구서'); t.font = M(16, true); t.alignment = { horizontal: 'center', vertical: 'middle' }; ws.getRow(2).height = 32;
+    let r = 4;
+    const section = (text, unit) => {
+      ws.mergeCells(r, 1, r, unit ? 6 : 7); const c = ws.getCell(r, 1); c.value = text; c.font = M(11, true); c.alignment = { vertical: 'middle' };
+      if (unit) { const u = ws.getCell(r, 7); u.value = '(금액단위:원)'; u.font = M(9); u.alignment = { horizontal: 'right', vertical: 'middle' }; }
+      ws.getRow(r).height = 21; r++;
+    };
+    const head = (cells) => {
+      const row = ws.getRow(r); row.height = 20;
+      cells.forEach(([text, from, to]) => { if (to > from) ws.mergeCells(r, from, r, to); const c = row.getCell(from); c.value = text; });
+      for (let k = 1; k <= 7; k++) { const c = row.getCell(k); c.font = M(10, true); c.border = BOX; c.fill = fillH; c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; }
+      r++;
+    };
+    // 1. 세입
+    section('1. 세입(교부 내역)', true);
+    head([['재원 종류', 1, 1], ['사업명', 2, 4], ['교부 공문(번호·날짜)', 5, 5], ['교부액', 6, 6], ['집행(정산) 기한', 7, 7]]);
+    const incRow = r;
+    {
+      const row = ws.getRow(r); ws.mergeCells(r, 2, r, 4);
+      const doc2 = [m.docNo, m.docDate ? `(${m.docDate})` : ''].filter(Boolean).join(' ');
+      const vals = { 1: txt(m.fund), 2: txt(m.biz), 5: txt(doc2), 6: Math.round(toNum(m.amount)), 7: txt(m.due) };
+      for (let k = 1; k <= 7; k++) {
+        const c = row.getCell(k); if (vals[k] != null) c.value = vals[k]; c.font = M(10); c.border = BOX;
+        c.alignment = { horizontal: k === 6 ? 'right' : 'center', vertical: 'middle', wrapText: true };
+        if (k === 6) c.numFmt = '#,##0_ ';
+      }
+      row.height = 30;
+      r += 2;
+    }
+    // 2. 세출
+    section('2. 세출(편성 내역)', true);
+    head([['세부사업명', 1, 1], ['세부항목명', 2, 2], ['원가통계비목명', 3, 3], ['산출내역', 4, 4], ['산출식', 5, 5], ['편성금액', 6, 6], ['사업담당자', 7, 7]]);
+    const first = r;
+    rows.forEach((x) => {
+      const row = ws.getRow(r); row.height = 18;
+      const vals = [txt(x.sub), txt(x.item), txt(x.cost), txt(x.name), txt(bonFormula(x)), Math.round(toNum(x.amount)), txt(x.owner)];
+      vals.forEach((v, k) => {
+        const c = row.getCell(k + 1); c.value = v; c.font = M(10); c.border = BOX;
+        c.alignment = { horizontal: k === 5 ? 'right' : (k === 4 ? 'left' : 'center'), vertical: 'middle', wrapText: true };
+        if (k === 5) c.numFmt = '#,##0_ ';
+      });
+      fitHeight(row, SUNG_W, 18, 13.5); r++;
+    });
+    const last = r - 1;
+    if (rows.length) {
+      mergeRuns(ws, 1, first, rows.map((x) => x.sub || ''));
+      mergeRuns(ws, 2, first, rows.map((x) => (x.sub || '') + '\u0001' + (x.item || '')).map((k, i) => (rows[i].item ? k : '')));
+    }
+    const tot = sungTotals(doc);
+    const sumRow = r;
+    {
+      const row = ws.getRow(r); row.height = 20; ws.mergeCells(r, 1, r, 5);
+      row.getCell(1).value = '합   계';
+      row.getCell(6).value = rows.length ? { formula: `SUM(F${first}:F${last})`, result: tot.out } : 0;
+      for (let k = 1; k <= 7; k++) { const c = row.getCell(k); c.border = BOX; c.font = M(10, true); c.alignment = { horizontal: k === 6 ? 'right' : 'center', vertical: 'middle' }; if (k === 6) c.numFmt = '#,##0_ '; }
+      r += 2;
+    }
+    // 3. 세입·세출 확인
+    section('3. 세입·세출 확인', true);
+    head([['교부액(세입)', 1, 2], ['편성 합계(세출)', 3, 4], ['차액(세입-세출)', 5, 5], ['결과', 6, 7]]);
+    {
+      const row = ws.getRow(r); row.height = 20; ws.mergeCells(r, 1, r, 2); ws.mergeCells(r, 3, r, 4); ws.mergeCells(r, 6, r, 7);
+      row.getCell(1).value = { formula: `F${incRow}`, result: tot.inc };
+      row.getCell(3).value = { formula: `F${sumRow}`, result: tot.out };
+      row.getCell(5).value = { formula: `A${r}-C${r}`, result: tot.diff };
+      row.getCell(6).value = { formula: `IF(E${r}=0,"일치","불일치")`, result: tot.diff === 0 ? '일치' : '불일치' };
+      for (let k = 1; k <= 7; k++) { const c = row.getCell(k); c.border = BOX; c.font = M(10, k >= 5); c.alignment = { horizontal: k <= 5 ? 'right' : 'center', vertical: 'middle' }; if (k <= 5) c.numFmt = '#,##0_ '; }
+      r += 2;
+    }
+    // 4. 부서·담당자, 5. 확인 사항
+    const line = (text, opt) => { ws.mergeCells(r, 1, r, 7); const c = ws.getCell(r, 1); c.value = txt(text); c.font = M(opt && opt.size || 10, opt && opt.bold); c.alignment = { vertical: 'middle', wrapText: true }; ws.getRow(r).height = 19; r++; };
+    line(`4. 부서 및 담당자 :  ${m.person || ''}`, { size: 11, bold: true });
+    r++;
+    line('5. 성립전예산 집행 요건 확인', { size: 11, bold: true });
+    const ben = m.fund === SUNG_BEN;
+    SUNG_CHECKS.filter(([, , who]) => who === 'all' || (who === 'ben') === ben).forEach(([k, text]) => line(`   ${ck[k] ? '☑' : '☐'} ${text}`));
+    r++;
+    [
+      '※ 성립전예산 편성내역은 같은 회계연도의 차기 추가경정예산에 반드시 반영(학교회계 규칙 제15조②)',
+      '※ K-에듀파인 [예산관리] → [예산운영] → [성립전예산관리]에서 등록 후 결재',
+      '※ 목적사업비·보조금·수익자부담경비 등 정산재원은 세입·세출액이 일치되도록 편성',
+      '※ 근거: 학교회계 예산편성 기본지침 제1장-Ⅴ-5. 성립전예산',
+    ].forEach((x) => line(x, { size: 9 }));
+    ws.pageSetup.printArea = `A1:G${r - 1}`;
+    return wb;
+  }
+
   // ---------------------------------------------------------------- 이어서 하기
   // 내보낸 엑셀 안에 보이지 않는 시트(_이어하기)로 작업 내용을 함께 넣어 두고, 그 파일을 다시 넣으면 이어서 작업해요.
   const RESUME_SHEET = '_이어하기', RESUME_MAGIC = 'BUDGET-REQUEST-RESUME';
@@ -304,7 +425,7 @@
     const ws = wb.getWorksheet(RESUME_SHEET);
     if (!ws || ws.getCell('A1').value !== RESUME_MAGIC) return null;
     const mode = ws.getCell('C1').value;
-    if (mode !== 'chu' && mode !== 'bon') return null;
+    if (mode !== 'chu' && mode !== 'bon' && mode !== 'sung') return null;
     let json = '';
     for (let r = 2; r <= ws.rowCount; r++) { const v = ws.getCell(r, 1).value; if (typeof v === 'string') json += v; }
     const data = JSON.parse(json);
@@ -362,7 +483,7 @@
   // 작년도 파일 → 비교용 항목. kind: 'req'(작년 본예산 요구서) / 'card'(작년 사업관리카드)
   function readLastYear(got) {
     if (got && got.resume) {
-      if (got.resume.mode !== 'bon') throw new Error('추가경정예산 요구서예요. 작년 본예산 요구서나 작년 사업관리카드를 넣어 주세요.');
+      if (got.resume.mode !== 'bon') throw new Error((got.resume.mode === 'sung' ? '성립전예산' : '추가경정예산') + ' 요구서예요. 작년 본예산 요구서나 작년 사업관리카드를 넣어 주세요.');
       const items = got.resume.data.rows.filter((r) => r.sub || r.name).map((r) => ({
         policy: r.policy || '', unit: r.unit || '', sub: r.sub || '', item: r.item || '', cost: r.cost || '', name: r.name || '',
         amount: Math.round(toNum(r.amount)), formula: bonFormula(r), price: toNum(r.price) || '', people: posInt(r.people) || '', peopleUnit: r.peopleUnit || '명', times: posInt(r.times) || '', timesUnit: r.timesUnit || '회', extra: extras(r),
@@ -397,7 +518,7 @@
     return { match, gone: last.map((_, j) => j).filter((j) => !used[j]) };
   }
 
-  root.Core = { toNum, won, posInt, parseCard, basisText, product, solve, buildChu, buildBon, addResume, readResume, chuBasis, bonFormula, txt,
+  root.Core = { toNum, won, posInt, parseCard, basisText, product, solve, buildChu, buildBon, buildSung, sungTotals, sungNeed, SUNG_CHECKS, SUNG_BEN, addResume, readResume, chuBasis, bonFormula, txt,
     parseFormula, parseRequestSheet, readLastYear, compareYears, bonRecalc };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

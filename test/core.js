@@ -44,6 +44,27 @@ const C = require('../renderer/core.js');
   x = R({ r: { amount: 1200000, price: 300000, people: 2, times: 1, fix: { amount: true, people: true } }, k: 'price' }); assert.strictEqual(x.times, 2); assert.strictEqual(x.amount, 1200000);
   x = R({ r: { amount: 900000, price: 300000, people: 2, times: 2, fix: { amount: true, price: true, people: true, times: true } }, k: 'amount' }); assert.ok(/1,200,000원이 요구금액과 달라요/.test(x.adjNote));
   x = R({ r: { amount: 500000, people: '', times: '' }, k: 'amount' }); assert.strictEqual(x.price, '');
+  // 성립전예산: 세입·세출 합계, 재원별 요건, 엑셀·이어서 하기
+  {
+    const sd = { meta: { title: '2027학년도 학교회계 성립전예산 편성 요구서', fund: '목적사업비전입금', biz: '=학생 체육 지원', amount: 2850000, docNo: '체육건강과-1234', docDate: '2027. 4. 3.', person: '체육부 홍길동', due: '2027. 12. 10.' },
+      checks: { purpose: true, full: true, council: true },
+      rows: [{ sub: '학생체육활동지원', item: '스포츠클럽운영', cost: '일반수용비', name: '용품 구입', price: 25000, people: 40, peopleUnit: '개', times: 1, timesUnit: '회', amount: 1000000, owner: '홍길동' },
+        { sub: '학생체육활동지원', item: '스포츠클럽운영', cost: '임차료', name: '차량 임차', price: 450000, people: 1, peopleUnit: '대', times: 3, timesUnit: '회', amount: 1350000, owner: '홍길동' },
+        { sub: '학생체육활동지원', item: '대회참가', cost: '급량비', name: '급식', price: 10000, people: 25, peopleUnit: '명', times: 2, timesUnit: '회', amount: 500000, owner: '홍길동' }] };
+    assert.deepStrictEqual(C.sungTotals(sd), { inc: 2850000, out: 2850000, diff: 0 });
+    assert.deepStrictEqual(C.sungNeed('목적사업비전입금'), ['purpose', 'full']);
+    assert.deepStrictEqual(C.sungNeed('수익자부담경비'), ['council']);
+    const sw = C.buildSung(ExcelJS, sd); C.addResume(sw, 'sung', sd);
+    const sb = new ExcelJS.Workbook(); await sb.xlsx.load(await sw.xlsx.writeBuffer());
+    const ws = sb.worksheets[0]; const cells = []; ws.eachRow((row) => row.eachCell((c) => cells.push(c.value)));
+    const flat = cells.map((v) => (v && typeof v === 'object' ? (v.result != null ? String(v.result) : '') : String(v)));
+    assert.ok(flat.includes("'=학생 체육 지원"), '수식처럼 보이는 글자는 막아요');
+    assert.ok(flat.includes('2850000') && flat.includes('일치'), '세입·세출 일치');
+    assert.ok(flat.some((t) => t.includes('☑ 용도가 지정된')) && !flat.some((t) => t.includes('징수한도액')), '재원에 맞는 요건만 적어요');
+    assert.ok(flat.some((t) => t.includes('차기 추가경정예산에 반드시 반영')));
+    const rr = C.readResume(sb); assert.strictEqual(rr.mode, 'sung'); assert.strictEqual(rr.data.rows.length, 3);
+    assert.throws(() => C.readLastYear({ resume: rr }), /성립전예산 요구서예요/);
+  }
   const card = process.argv[2];
   if (card) {
     const items = C.parseCard(X.readXls(fs.readFileSync(card)).rows);
